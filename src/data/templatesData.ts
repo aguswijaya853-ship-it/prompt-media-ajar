@@ -400,4 +400,44 @@ Susun lengkap dengan alur:
 5. Tahap 4: Refleksi dan Gelar Karya Pameran di Depan Orang Tua.
 6. Lembar Rubrik Penilaian 4 Kriteria (Mulai Berkembang, Berkembang, Berkembang Sesuai Harapan, Sangat Berkembang).`,
   },
+  {
+    id: 'tmpl-banjar-1',
+    categoryId: 'literasi',
+    title: 'Pantun, Paribasa & Cerita Rakyat Bahasa Banjar (Pasar Terapung)',
+    description: 'Bahan ajar muatan lokal Bahasa Banjar lengkap dengan kosakata santun (basa beradat), pantun nasihat, serta soal pemahaman.',
+    subject: 'Bahasa Banjar',
+    level: 'SD Fase B & C / SMP Fase D',
+    targetAI: 'gemini',
+    tags: ['Bahasa Banjar', 'Muatan Lokal', 'LKPD'],
+    prompt: `Kamu adalah guru Muatan Lokal Bahasa Banjar dan budayawan Kalimantan Selatan yang ramah anak.
+Buatkan paket bahan bacaan dan aktivitas interaktif mata pelajaran **Bahasa Banjar** bertema **"Budaya Sungai, Jukung & Keramahan Pasar Terapung"** untuk siswa sekolah.
+
+Susun dengan struktur lengkap:
+1. **Kisah Pendek Berbahasa Banjar & Terjemahan Ringkas**: Cerita menarik tentang suasana pagi di Pasar Terapung lengkap dengan dialog santun (*Ulun*, *Pian*, *Minta Rela*, *Tarima Kasih*) serta tradisi jual beli (*ukhuwah* & kejujuran).
+2. **Kamus Mini Kosakata Basa Banjar (10 Kata Penting)**: Daftar kosakata dalam cerita beserta arti Bahasa Indonesia dan contoh kalimatnya.
+3. **2 Bait Pantun Banjar Nasihat**: Bertema rajin belajar dan menjaga kebersihan sungai ("Kayuh Baimbai").
+4. **Latihan Pemahaman & Menjodohkan (5 Soal)**: Pertanyaan kontekstual lengkap dengan kunci jawaban untuk guru.`,
+  },
+  {
+    id: 'tmpl-senidaerah-1',
+    categoryId: 'infografis',
+    title: 'Poster Infografis Seni Budaya & Daerah: Motif Kain Sasirangan & Rumah Bubungan Tinggi',
+    description: 'Prompt buat poster jadi lengkap elemen infografis mengenai ragam motif Sasirangan, alat musik Panting, dan kesenian daerah.',
+    subject: 'Seni Budaya & Daerah',
+    level: 'SD / SMP / SMA',
+    targetAI: 'canva',
+    tags: ['Seni Budaya & Daerah', 'Canva', 'Muatan Lokal'],
+    prompt: `Anda adalah desainer pembelajaran visual profesional, ilustrator pendidikan modern, dan ahli poster infografis budaya Nusantara. Tugas Anda adalah BUAT GAMBAR POSTER JADI secara utuh dan siap cetak sesuai dengan Nama / Jenis Media Visual: **Poster Edukasi Dinding Kelas (Ukuran A3 Portrait)** TANPA menghilangkan struktur maupun elemen infografis dari posternya sedikit pun.
+
+Buat Gambar Poster Infografis Pembelajaran Jadi
+- Mata Pelajaran : Seni Budaya & Daerah
+- Materi Utama : Mengenal Keindahan Motif Kain Sasirangan, Alat Musik Panting, Tari Baksa Kembang & Rumah Adat Bubungan Tinggi
+- Gaya Visual : Kearifan Lokal & Ilustrasi Edukatif Penuh Warna Cerah, Rapi & Proporsional
+- Elemen Infografis Wajib :
+  1. Judul Utama (Headline) besar & memikat di bagian atas
+  2. Empat zona kartu infografis terstruktur dengan ikon & ilustrasi detail (Motif Sasirangan seperti Gigi Haruan/Iris Pudak, Musik Panting, Tari Daerah, serta Arsitektur Bubungan Tinggi)
+  3. Panah keterangan label visual pada setiap objek budaya
+  4. Kotak fakta "Tahukah Kamu?" tentang filosofi warna dan pelestarian budaya daerah.`,
+  },
 ];
+

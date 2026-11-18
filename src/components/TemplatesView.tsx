@@ -12,7 +12,17 @@ export const TemplatesView: React.FC<TemplatesViewProps> = ({ onUseTemplate }) =
   const [selectedTag, setSelectedTag] = useState<string>('Semua');
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
-  const tags = ['Semua', 'Ice Breaking', 'HOTS', 'Canva', 'LKPD', 'Lagu Edukatif', 'P5'];
+  const tags = [
+    'Semua',
+    'Bahasa Banjar',
+    'Seni Budaya & Daerah',
+    'Ice Breaking',
+    'HOTS',
+    'Canva',
+    'LKPD',
+    'Lagu Edukatif',
+    'P5',
+  ];
 
   const filtered = POPULAR_TEMPLATES.filter((item) => {
     const matchSearch =

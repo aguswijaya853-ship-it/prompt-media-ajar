@@ -874,6 +874,8 @@ export const COMMON_SUBJECTS = [
   'IPAS (Ilmu Pengetahuan Alam & Sosial)',
   'Matematika',
   'Bahasa Indonesia',
+  'Bahasa Banjar',
+  'Seni Budaya & Daerah',
   'Bahasa Inggris',
   'Pendidikan Pancasila (PPKn)',
   'Pendidikan Agama & Budi Pekerti (PABP)',
