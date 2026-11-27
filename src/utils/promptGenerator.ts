@@ -471,8 +471,8 @@ KETENTUAN UMUM:
 2. **Babak Pemanasan: Ice Breaking Pembuka (2–4 Menit)**:
    - Sediakan tombol interaktif **"Mulai Ice Breaking Kelas"** sebelum game inti dimulai: menampilkan 2–3 tantangan pemanasan ceria (${gEnergy}) lengkap dengan **Yel-Yel / Tepuk Fokus** bertema "${topic}", instruksi gerak singkat, dan **Timer Hitung Mundur Animasi** di layar agar seisi kelas antusias dan siap konsentrasi.
 3. **Gameplay Inti "${gFormat}" (Minimal 12–15 Tantangan Asli Materi "${topic}")**:
-   - Rancang antarmuka visual yang penuh warna, ramah siswa tingkat ${jenjangGame}, responsif di HP dan layar proyektor, dan **benar-benar berfungsi dimainkan** sesuai mekanik "${gFormat}"!
-   - Wajib berisi **minimal 12–15 soal / tantangan / teka-teki / misi berantai / kartu cocok / roda putar / papan petualangan asli** tentang "${topic}" (${subject}) — **DILARANG keras membuat soal placeholder/dummy**.
+   - Rancang antarmuka visual yang penuh warna, ramah siswa tingkat ${jenjangGame}, responsif di HP dan layar proyektor, dan **benar-benar berfungsi dimainkan** sesuai mekanik "${gFormat}" (contoh mekanik visual sesuai jenis game: jika *Family 100* tampilkan papan panel jawaban survei berlipat + skor poin & tanda silang X; jika *Tarik Tambang* tampilkan animasi tali tambang & posisi bendera yang bergeser ke kiri/kanan tiap jawaban benar; jika *Lomba Lari* tampilkan lintasan atlet lari animasi yang melaju tiap soal terjawab benar menuju garis finis; jika *Balapan* tampilkan arena balap kendaraan/karakter dengan turbo boost menuju garis finis; atau mekanik visual interaktif lain sesuai jenis yang dipilih).
+   - Wajib berisi **minimal 12–15 soal / tantangan / pertanyaan survei / teka-teki / misi berantai / kartu cocok / roda putar / papan petualangan asli** tentang "${topic}" (${subject}) — **DILARANG keras membuat soal placeholder/dummy**.
    - Sertakan **Stopwatch / Timer Waktu Tempuh** berjalan real-time, **Skor Otomatis**, nyawa/kesempatan, tombol petunjuk (Hint), umpan balik pembahasan konsep setiap kali menjawab, serta **efek suara ceria menggunakan Web Audio API** (tanpa link MP3 eksternal).
 
 REKAP SKOR & BUKTI HASIL (WAJIB UNTUK MEDIA INTERAKTIF):

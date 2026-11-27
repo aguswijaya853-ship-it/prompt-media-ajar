@@ -151,11 +151,15 @@ export const MEDIA_CATEGORIES: MediaCategory[] = [
     quickQuestions: [
       {
         field: 'gameFormat',
-        label: 'Jenis Game Edukasi & Ice Breaking (15 Pilihan)',
+        label: 'Jenis Game Edukasi & Ice Breaking (19 Pilihan)',
         type: 'select',
         options: [
           'Game Tanpa Alat (Tebak Gerak, Kata Berantai, Tepuk Konsentrasi)',
           'Game Kuis Interaktif Cepat (Gaya Quizizz / Kahoot / Siapa Cepat)',
+          'Game Edukasi Family 100 (Tebak Jawaban Survei Terpopuler & Rebut Poin Babak)',
+          'Game Tarik Tambang Edukasi (Duel Regu Tarik Tali Poin Benar-Cepat)',
+          'Game Lomba Lari Edukasi (Sprint Lintas Pos / Lari Cepat Jawab Soal)',
+          'Game Balapan Edukasi (Racing Arena / Adu Cepat Kendaraan & Karakter Menuju Garis Finis)',
           'Teka-Teki Silang & Tebak Kata Misteri',
           'Roleplay & Simulasi Peran Sederhana',
           'Estafet Pengetahuan / Tantangan Kelompok',
