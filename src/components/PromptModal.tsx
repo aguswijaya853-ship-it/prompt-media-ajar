@@ -69,6 +69,11 @@ import {
   Video,
   Printer,
   Globe,
+  Gamepad2,
+  Play,
+  Code2,
+  Maximize2,
+  Minimize2,
 } from 'lucide-react';
 
 interface PromptModalProps {
@@ -94,12 +99,13 @@ export const PromptModal: React.FC<PromptModalProps> = ({
   const isPresentasi = category.id === 'presentasi';
   const isModul = category.id === 'modul';
   const isLkpd = category.id === 'lkpd';
+  const isGame = category.id === 'game';
   const isInfografis = category.id === 'infografis';
   const isAudio = category.id === 'audio';
   const isVideo = category.id === 'video';
   const isCetak = category.id === 'cetak';
   const hasDirectOutputPrompt =
-    isLkpd || isInfografis || isAudio || isVideo || isCetak;
+    isLkpd || isGame || isInfografis || isAudio || isVideo || isCetak;
 
   const [educationLevel, setEducationLevel] = useState<EducationLevel>(defaultLevel);
   const [gradeClass, setGradeClass] = useState<string>(
@@ -208,6 +214,8 @@ export const PromptModal: React.FC<PromptModalProps> = ({
   const [testResult, setTestResult] = useState<string>('');
   const [isTesting, setIsTesting] = useState<boolean>(false);
   const [testError, setTestError] = useState<string>('');
+  const [gameViewMode, setGameViewMode] = useState<'play' | 'code'>('play');
+  const [isGameExpanded, setIsGameExpanded] = useState<boolean>(false);
 
   // Export states
   const [exportingType, setExportingType] = useState<'word' | 'image' | 'pdf' | null>(null);
@@ -545,6 +553,39 @@ Format jawaban WAJIB HANYA berupa JSON string array tanpa markdown, contoh persi
     category.defaultTopic,
   ]);
 
+  // Extract playable single-file HTML5 game when AI test output produces HTML
+  const extractedGameHtml = useMemo(() => {
+    if (!testResult) return null;
+    const fencedMatch = testResult.match(/```html\s*([\s\S]*?)```/i);
+    if (fencedMatch && fencedMatch[1] && /<html|<body|<!doctype/i.test(fencedMatch[1])) {
+      return fencedMatch[1].trim();
+    }
+    const doctypeIdx = testResult.search(/<!doctype\s+html>/i);
+    const htmlStartIdx = doctypeIdx !== -1 ? doctypeIdx : testResult.search(/<html[\s>]/i);
+    const htmlEndIdx = testResult.search(/<\/html>/i);
+    if (htmlStartIdx !== -1 && htmlEndIdx > htmlStartIdx) {
+      return testResult.slice(htmlStartIdx, htmlEndIdx + '</html>'.length).trim();
+    }
+    return null;
+  }, [testResult]);
+
+  const handleDownloadHtmlGame = () => {
+    if (!extractedGameHtml) return;
+    const blob = new Blob([extractedGameHtml], { type: 'text/html;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    const safeTitle = (effectiveDisplayTopic || 'Game-Edukasi')
+      .replace(/[^a-zA-Z0-9\s-_]/g, '')
+      .trim()
+      .replace(/\s+/g, '-')
+      .slice(0, 48);
+    link.download = `${safeTitle || 'Game-Edukasi'}.html`;
+    link.click();
+    URL.revokeObjectURL(url);
+    showNotice('File Game HTML5 berhasil diunduh dan siap dibuka di browser!');
+  };
+
   // Build the live prompt
   const generatedPrompt = useMemo(() => {
     const effectiveAnswers = { ...customAnswers };
@@ -815,6 +856,15 @@ Format jawaban WAJIB HANYA berupa JSON string array tanpa markdown, contoh persi
         'Kamu adalah InVideo / Video AI Producer, rancang produksi video pembelajaran siap putar berdurasi 1-3 menit lengkap dengan timeline detik demi detik (00:00-03:00), visual motion prompt per adegan, naskah voiceover Bahasa Indonesia, subtitle teks layar, dan kuis penutup.';
     }
 
+    const isPlayableHtmlGameTest = isGame && promptVariantMode !== 'blueprint';
+    if (isPlayableHtmlGameTest) {
+      setGameViewMode('play');
+    }
+
+    const liveExecutionSuffix = isPlayableHtmlGameTest
+      ? `\n\n[SIMULASI EKSEKUSI GAME INTERAKTIF - ${modelTarget.toUpperCase()}]\nWAJIB menghasilkan 1 blok kode HTML5 utuh lengkap dari \`<!DOCTYPE html>\` hingga \`</html>\` yang benar-benar bisa langsung dimainkan di browser (termasuk Ice Breaking, minimal 12 soal/tantangan asli, stopwatch waktu tempuh, Layar Akhir rekap skor & waktu + tombol Unduh Rekap Hasil PNG via Canvas, serta Tab/Modal Perangkat Penilaian Guru berisi Rubrik Formatif & Sumatif, Lembar Observasi 8 Dimensi Lulusan, CP, TP, dan KKTP). Jangan memotong kode!`
+      : `\n\n[SIMULASI RESPON MODEL ${modelTarget.toUpperCase()}]\nTolong eksekusi prompt di atas dan buatkan hasil karya media ajar konkretnya sekarang.`;
+
     try {
       const response = await fetch('/api/gemini/stream', {
         method: 'POST',
@@ -822,9 +872,7 @@ Format jawaban WAJIB HANYA berupa JSON string array tanpa markdown, contoh persi
           'Content-Type': 'application/json',
         },
         body: JSON.stringify({
-          prompt:
-            generatedPrompt +
-            `\n\n[SIMULASI RESPON MODEL ${modelTarget.toUpperCase()}]\nTolong eksekusi prompt di atas dan buatkan hasil karya media ajar konkretnya sekarang.`,
+          prompt: generatedPrompt + liveExecutionSuffix,
           systemInstruction: specificInstruction,
         }),
       });
@@ -836,9 +884,7 @@ Format jawaban WAJIB HANYA berupa JSON string array tanpa markdown, contoh persi
             'Content-Type': 'application/json',
           },
           body: JSON.stringify({
-            prompt:
-              generatedPrompt +
-              `\n\n[SIMULASI RESPON MODEL ${modelTarget.toUpperCase()}]\nTolong eksekusi prompt di atas dan buatkan hasil karya media ajar konkretnya sekarang.`,
+            prompt: generatedPrompt + liveExecutionSuffix,
             systemInstruction: specificInstruction,
           }),
         });
@@ -2145,6 +2191,53 @@ Format jawaban WAJIB HANYA berupa JSON string array tanpa markdown, contoh persi
                     </div>
                   </div>
 
+                  {/* Banner & Quick AI Selector untuk Game Edukasi & Ice Breaking */}
+                  {isGame && (
+                    <div className="bg-emerald-50/80 border border-emerald-200 rounded-2xl p-3.5 space-y-2">
+                      <div className="text-xs font-extrabold text-emerald-950 flex items-center gap-1.5">
+                        <Gamepad2 className="w-4 h-4 text-emerald-700 shrink-0" />
+                        <span>
+                          Prompt Game Edukasi &amp; Ice Breaking Siap Dimainkan + Perangkat Penilaian Guru
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-slate-600 leading-relaxed">
+                        Menghasilkan <strong>game edukasi interaktif yang langsung bisa dimainkan</strong>{' '}
+                        (HTML5 / Canva Code) lengkap dengan <strong>Ice Breaking pembuka</strong>,
+                        penyesuaian <strong>CP &amp; TP sesuai tingkat</strong>,{' '}
+                        <strong>Layar Akhir Skor, Waktu Tempuh &amp; Tombol Screenshot / Unduh Rekap Hasil</strong>,
+                        serta <strong>Perangkat Penilaian Guru</strong> (Rubrik Formatif &amp; Sumatif,
+                        Observasi Karakter 8 Dimensi Lulusan, dan KKTP).
+                      </p>
+                      <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                        <span className="text-[11px] font-bold text-emerald-900 mr-1">
+                          AI Pembuat Game:
+                        </span>
+                        {(['dola', 'chatgpt', 'gemini', 'claude', 'canva', 'quizizz'] as TargetAI[]).map(
+                          (aiId) => {
+                            const model = AI_MODELS_LIST.find((m) => m.id === aiId);
+                            if (!model) return null;
+                            const active = targetAI === aiId;
+                            return (
+                              <button
+                                key={aiId}
+                                type="button"
+                                onClick={() => handleSelectTargetAI(aiId)}
+                                className={`text-xs px-2.5 py-1 rounded-xl border font-bold transition whitespace-nowrap ${
+                                  active
+                                    ? 'bg-emerald-700 text-white border-emerald-700 shadow-2xs'
+                                    : 'bg-white hover:bg-emerald-100 text-slate-700 border-emerald-200'
+                                }`}
+                              >
+                                {active ? '✓ ' : ''}
+                                {model.name}
+                              </button>
+                            );
+                          }
+                        )}
+                      </div>
+                    </div>
+                  )}
+
                   {/* Banner & Quick AI Selector untuk Media Visual & Poster Jadi + Infografis Utuh */}
                   {isInfografis && (
                     <div className="bg-cyan-50/80 border border-cyan-200 rounded-2xl p-3.5 space-y-2">
@@ -2907,6 +3000,10 @@ Format jawaban WAJIB HANYA berupa JSON string array tanpa markdown, contoh persi
                     <span>
                       {isLkpd &&
                         `Prompt Desainer LKPD A4 (${lkpdPageCount} Halaman · ${lkpdQuestionCount} Soal · ${illustrationStyle})`}
+                      {isGame &&
+                        `Prompt Game Edukasi Siap Dimainkan + Perangkat Guru (${
+                          customAnswers.duration || '10-15 Menit'
+                        })`}
                       {isInfografis &&
                         `Prompt Buat Poster Jadi + Infografis Utuh (${
                           visualScope === 'umum' ? 'Mode Poster Umum' : 'Mode Pembelajaran'
@@ -2938,7 +3035,9 @@ Format jawaban WAJIB HANYA berupa JSON string array tanpa markdown, contoh persi
                     >
                       <Sparkles className="w-3 h-3 text-amber-300" />
                       <span>
-                        {isInfografis
+                        {isGame
+                          ? 'Game Interaktif Siap Main (HTML5 / Canva)'
+                          : isInfografis
                           ? 'Poster Jadi + Infografis'
                           : isAudio
                           ? 'Audio Lagu Siap Putar'
@@ -2950,7 +3049,7 @@ Format jawaban WAJIB HANYA berupa JSON string array tanpa markdown, contoh persi
                       </span>
                     </button>
 
-                    {isInfografis && (
+                    {(isInfografis || isGame) && (
                       <button
                         type="button"
                         onClick={() => setPromptVariantMode('blueprint')}
@@ -2961,7 +3060,11 @@ Format jawaban WAJIB HANYA berupa JSON string array tanpa markdown, contoh persi
                         }`}
                       >
                         <Layers className="w-3 h-3" />
-                        <span>Konsep Teks &amp; Canva</span>
+                        <span>
+                          {isGame
+                            ? 'Skenario Game Kelas Offline'
+                            : 'Konsep Teks & Canva'}
+                        </span>
                       </button>
                     )}
 
@@ -3158,6 +3261,43 @@ Format jawaban WAJIB HANYA berupa JSON string array tanpa markdown, contoh persi
                     </div>
 
                     <div className="flex flex-wrap items-center gap-1.5">
+                      {extractedGameHtml && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setGameViewMode(gameViewMode === 'play' ? 'code' : 'play')
+                            }
+                            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-extrabold transition active:scale-95 ${
+                              gameViewMode === 'play'
+                                ? 'bg-emerald-600 text-white border-emerald-600 shadow-xs'
+                                : 'bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border-emerald-200'
+                            }`}
+                          >
+                            {gameViewMode === 'play' ? (
+                              <>
+                                <Code2 className="w-3.5 h-3.5" />
+                                <span>Lihat Kode &amp; Dokumen</span>
+                              </>
+                            ) : (
+                              <>
+                                <Play className="w-3.5 h-3.5" />
+                                <span>Mainkan Game Langsung</span>
+                              </>
+                            )}
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={handleDownloadHtmlGame}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs font-extrabold transition active:scale-95 shadow-xs"
+                          >
+                            <Download className="w-3.5 h-3.5" />
+                            <span>Unduh Game (.html)</span>
+                          </button>
+                        </>
+                      )}
+
                       <button
                         onClick={handleDownloadWordResult}
                         disabled={exportingType !== null}
@@ -3218,48 +3358,86 @@ Format jawaban WAJIB HANYA berupa JSON string array tanpa markdown, contoh persi
                     </div>
                   </div>
 
-                  <div
-                    ref={aiResultRef}
-                    id="ai-test-result-container"
-                    className="bg-white rounded-2xl p-6 sm:p-8 border border-slate-200 shadow-sm space-y-4 text-slate-800 leading-relaxed text-sm"
-                  >
-                    <div className="border-b-2 border-emerald-600 pb-3">
-                      <div className="flex items-center gap-2 text-[11px] font-bold text-emerald-700 mb-1">
-                        <span>Lembar Media Ajar · Kurikulum Merdeka</span>
-                        <span aria-hidden="true">·</span>
-                        <span>AI: {selectedTestAI.toUpperCase()}</span>
+                  {extractedGameHtml && gameViewMode === 'play' && (
+                    <div className="bg-white rounded-2xl border-2 border-emerald-300 shadow-sm overflow-hidden">
+                      <div className="bg-emerald-700 text-white px-4 py-2.5 flex items-center justify-between gap-2 text-xs font-bold">
+                        <div className="flex items-center gap-2">
+                          <Gamepad2 className="w-4 h-4 text-emerald-200" />
+                          <span>Game Edukasi Interaktif Siap Dimainkan</span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setIsGameExpanded(!isGameExpanded)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-800 hover:bg-emerald-900 text-white text-[11px] font-bold transition"
+                        >
+                          {isGameExpanded ? (
+                            <>
+                              <Minimize2 className="w-3.5 h-3.5" />
+                              <span>Kecilkan Layar</span>
+                            </>
+                          ) : (
+                            <>
+                              <Maximize2 className="w-3.5 h-3.5" />
+                              <span>Perbesar Layar</span>
+                            </>
+                          )}
+                        </button>
                       </div>
-                      <h2 className="text-xl font-black text-slate-900 tracking-tight">
-                        {effectiveDisplayTopic}
-                      </h2>
-                      <p className="text-xs text-slate-600 mt-0.5 font-medium">
-                        {isInfografis && visualScope === 'umum' ? (
-                          <>
-                            Kategori Poster:{' '}
-                            <span className="font-bold text-emerald-700">
-                              {activeGeneralPosterCategory.label}
-                            </span>{' '}
-                            · Sasaran Audiens:{' '}
-                            <span className="font-bold text-slate-800">
-                              {generalPosterAudience}
-                            </span>
-                          </>
-                        ) : (
-                          <>
-                            Mata Pelajaran:{' '}
-                            <span className="font-bold text-emerald-700">{subject}</span> · Jenjang
-                            &amp; Kelas:{' '}
-                            <span className="font-bold text-slate-800">{gradeClass}</span> (
-                            {educationLevel})
-                          </>
-                        )}
-                      </p>
+                      <iframe
+                        title="Preview Game Edukasi Interaktif"
+                        srcDoc={extractedGameHtml}
+                        sandbox="allow-scripts allow-downloads"
+                        className={`w-full bg-white transition-all ${
+                          isGameExpanded ? 'h-[760px]' : 'h-[540px]'
+                        }`}
+                      />
                     </div>
+                  )}
 
-                    <div className="whitespace-pre-wrap font-sans text-xs sm:text-[13.5px] text-slate-800 space-y-3 pt-2 leading-relaxed">
-                      {testResult}
+                  {(!extractedGameHtml || gameViewMode === 'code') && (
+                    <div
+                      ref={aiResultRef}
+                      id="ai-test-result-container"
+                      className="bg-white rounded-2xl p-6 sm:p-8 border border-slate-200 shadow-sm space-y-4 text-slate-800 leading-relaxed text-sm"
+                    >
+                      <div className="border-b-2 border-emerald-600 pb-3">
+                        <div className="flex items-center gap-2 text-[11px] font-bold text-emerald-700 mb-1">
+                          <span>Lembar Media Ajar · Kurikulum Merdeka</span>
+                          <span aria-hidden="true">·</span>
+                          <span>AI: {selectedTestAI.toUpperCase()}</span>
+                        </div>
+                        <h2 className="text-xl font-black text-slate-900 tracking-tight">
+                          {effectiveDisplayTopic}
+                        </h2>
+                        <p className="text-xs text-slate-600 mt-0.5 font-medium">
+                          {isInfografis && visualScope === 'umum' ? (
+                            <>
+                              Kategori Poster:{' '}
+                              <span className="font-bold text-emerald-700">
+                                {activeGeneralPosterCategory.label}
+                              </span>{' '}
+                              · Sasaran Audiens:{' '}
+                              <span className="font-bold text-slate-800">
+                                {generalPosterAudience}
+                              </span>
+                            </>
+                          ) : (
+                            <>
+                              Mata Pelajaran:{' '}
+                              <span className="font-bold text-emerald-700">{subject}</span> · Jenjang
+                              &amp; Kelas:{' '}
+                              <span className="font-bold text-slate-800">{gradeClass}</span> (
+                              {educationLevel})
+                            </>
+                          )}
+                        </p>
+                      </div>
+
+                      <div className="whitespace-pre-wrap font-sans text-xs sm:text-[13.5px] text-slate-800 space-y-3 pt-2 leading-relaxed">
+                        {testResult}
+                      </div>
                     </div>
-                  </div>
+                  )}
                 </div>
               )}
 

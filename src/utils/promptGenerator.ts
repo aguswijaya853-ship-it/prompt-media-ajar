@@ -247,6 +247,42 @@ INSTRUKSI DESAIN VISUAL ALAT PERAGA SIAP CETAK
 3. Setiap komponen wajib memuat ilustrasi full color yang edukatif dan teks label Bahasa Indonesia yang tajam, kontras, serta mudah dibaca.
 4. Sertakan judul identitas media cetak di bagian atas serta petunjuk singkat cara merakit/menggunakan di sudut lembar tanpa memotong area komponen utama.`;
 
+export const RAW_GAME_TEMPLATE_PROMPT = `Anda adalah Game Developer Edukasi Senior, Perancang Gamifikasi Kurikulum Merdeka, dan Fasilitator Ice Breaking Kelas Interaktif. Tugas Anda adalah LANGSUNG MEMBUAT GAME EDUKASI & ICE BREAKING INTERAKTIF YANG BISA DIMAINKAN SECARA NYATA (dalam bentuk 1 file aplikasi web HTML5 / CSS / JavaScript utuh atau Canva Code / Artifact siap klik dan main di browser maupun layar proyektor kelas), sesuai jenis permainan dan materi yang ditentukan pengguna.
+
+Buat Game Edukasi & Ice Breaking Interaktif Siap Dimainkan
+SPESIFIKASI GAME EDUKASI & ICE BREAKING
+Jenis Game Edukasi : [ TULIS JENIS GAME EDUKASI DI SINI ]
+Mata Pelajaran : [ TULIS MATA PELAJARAN DI SINI ]
+Materi / Topik Pembelajaran : [ TULIS MATERI PEMBELAJARAN DI SINI ]
+Tingkat Peserta Didik : [Tingkat]
+Durasi Permainan : [ 5 Menit / 10–15 Menit / 20–30 Menit ]
+Tujuan Suasana Kelas : [ Fokus & Konsentrasi / Pecah Kantuk / Kerjasama Regu / Review Materi ]
+
+KETENTUAN UMUM:
+1. Sesuaikan bahasa, tingkat kesulitan, dan gaya penyajian dengan karakteristik peserta didik tingkat [Tingkat].
+2. Cantumkan Capaian Pembelajaran (CP) dan Tujuan Pembelajaran (TP) yang jelas dan terukur.
+
+MEKANIK GAME EDUKASI & ICE BREAKING YANG BISA LANGSUNG DIMAINKAN:
+1. Layar Pembuka & Ice Breaking Interaktif (2–4 Menit):
+   - Input Nama Siswa / Nama Regu dan pilihan Mode Bermain (Solo atau Adu Cepat Antar-Regu).
+   - Tampilkan Capaian Pembelajaran (CP) dan Tujuan Pembelajaran (TP) secara ringkas & jelas.
+   - Tombol "Ice Breaking Pembuka" berisi yel-yel fokus, tepuk konsentrasi, dan tantangan pemanasan cepat dengan timer hitung mundur animasi sebelum masuk ke permainan utama.
+2. Gameplay Inti Sesuai Jenis Game Pilihan (Minimal 12–15 Tantangan Asli):
+   - Bangun mekanik permainan yang benar-benar bisa diklik dan dimainkan sesuai jenis game (kuis interaktif, teka-teki silang/tebak kata, escape room kode rahasia, bingo, papan ular tangga, jeopardy, tebak siapa aku, treasure hunt, roda keberuntungan, duel cepat, domino/cocok pasangan, dll.).
+   - Gunakan minimal 12–15 soal/tantangan/misi asli sesuai materi (dilarang dummy), lengkap dengan penghitung waktu tempuh (stopwatch/timer), skor real-time, nyawa/petunjuk (hint), efek suara Web Audio API, dan pembahasan singkat tiap jawaban.
+
+REKAP SKOR & BUKTI HASIL (WAJIB UNTUK MEDIA INTERAKTIF):
+1. Sajikan Tampilan Layar Akhir (Akhir Permainan) yang menampilkan Skor Akhir dan Waktu Tempuh peserta didik.
+2. Sertakan Tombol/Instruksi "Screenshot / Unduh Rekap Hasil" agar siswa dapat mengirimkan bukti hasil kepada Guru.
+
+PERANGKAT PENILAIAN GURU (WAJIB DISERTAKAN):
+1. Rubrik Asesmen lengkap (Formatif dan Sumatif) beserta indikator dan skala penilaiannya.
+2. Lembar Observasi Karakter (8 Dimensi Lulusan) untuk mengamati sikap peserta didik.
+3. Kriteria Ketercapaian Tujuan Pembelajaran (KKTP) sebagai acuan ketuntasan.
+
+KETENTUAN OUTPUT:
+- Hasilkan 1 file HTML5 lengkap (\`<!DOCTYPE html>...</html>\`) yang langsung bisa dibuka dan dimainkan di browser tanpa ketergantungan file eksternal, serta sertakan tab/panel khusus Guru (atau lampiran rapi di bawahnya) yang memuat seluruh Perangkat Penilaian Guru di atas secara utuh tanpa ada bagian yang disingkat.`;
+
 export type PromptOutputVariant = 'filled' | 'raw' | 'blueprint';
 
 export function generateEducationalPrompt(
@@ -264,6 +300,7 @@ export function generateEducationalPrompt(
 
   if (resolvedVariant === 'raw') {
     if (category.id === 'lkpd') return RAW_LKPD_TEMPLATE_PROMPT;
+    if (category.id === 'game') return RAW_GAME_TEMPLATE_PROMPT;
     if (category.id === 'infografis') return RAW_INFOGRAFIS_TEMPLATE_PROMPT;
     if (category.id === 'audio') return RAW_AUDIO_TEMPLATE_PROMPT;
     if (category.id === 'video') return RAW_VIDEO_TEMPLATE_PROMPT;
@@ -341,23 +378,115 @@ ${platformGuidance}
     }
 
     case 'game': {
-      const gFormat = customAnswers.gameFormat || 'Game Tanpa Alat';
-      const gDuration = customAnswers.duration || '10-15 Menit';
+      const gFormat =
+        customAnswers.gameFormat ||
+        'Game Tanpa Alat (Tebak Gerak, Kata Berantai, Tepuk Konsentrasi)';
+      const gDuration =
+        customAnswers.duration || '10-15 Menit (Ice Breaking & Penyegar di Tengah Materi)';
       const gEnergy = customAnswers.classEnergy || 'Meningkatkan Fokus & Konsentrasi';
-      categorySpecificInstructions = `
-[DETAIL PERMAINAN EDUKASI & ICE BREAKING]
-- Jenis Game: ${gFormat}
-- Estimasi Durasi: ${gDuration}
-- Target Suasana Kelas: ${gEnergy}
-- Struktur Penyusunan:
-  * Nama Game yang Unik & Menarik bagi Siswa
-  * Filosofi & Kaitan Materi dengan Game
-  * Alat & Bahan (jika ada, utamakan yang ramah lingkungan / tanpa alat)
-  * Aturan Main & Langkah Pelaksanaan Langkah Demi Langkah (Step-by-Step)
-  * Kalimat Aba-Aba / Seruan Pembuka Guru untuk Memancing Antusiasme
-  * Variasi Adaptasi untuk Siswa yang Pemalu atau Memerlukan Bantuan
-  * Pertanyaan Refleksi Singkat (Debriefing 2 Menit) setelah game selesai`;
-      break;
+      const gComponents =
+        customAnswers.gameComponents ||
+        'Game Edukasi Interaktif Siap Dimainkan (HTML5 / Canva Code) • Ice Breaking Pembuka (Yel-Yel, Tepuk Fokus & Timer Pemanasan) • CP & TP Terukur + Bahasa Sesuai Tingkat Peserta Didik • Layar Akhir Skor, Waktu Tempuh & Tombol Screenshot / Unduh Rekap Hasil • Perangkat Penilaian Guru (Rubrik Formatif & Sumatif, 8 Dimensi Lulusan, KKTP)';
+      const jenjangGame = data.gradeLevel
+        ? `${data.gradeLevel} (${levelLabel})`
+        : levelLabel;
+      const tujuanGame =
+        learningObjectives && learningObjectives.trim()
+          ? `\nTujuan Pembelajaran Acuan : ${learningObjectives.trim()}`
+          : '';
+      const dimensionsGame =
+        pancasilaDimensions && pancasilaDimensions.length > 0
+          ? pancasilaDimensions.join(', ')
+          : 'Bernalar Kritis, Kreatif, Bergotong Royong';
+      const extraGameNote =
+        additionalNotes && additionalNotes.trim()
+          ? `\n\nCATATAN TAMBAHAN GURU\n${additionalNotes.trim()}`
+          : '';
+
+      if (resolvedVariant === 'blueprint') {
+        return `Anda adalah Desainer Gamifikasi Pendidikan Senior, Ahli Kurikulum Merdeka, dan Fasilitator Ice Breaking Kelas Terkemuka di Indonesia. Tugas Anda adalah menyusun PAKET GAME EDUKASI & ICE BREAKING LENGKAP YANG LANGSUNG SIAP DIMAINKAN DI KELAS secara tatap muka/klasikal maupun semi-digital, lengkap dengan perangkat penilaian guru.
+
+Buat Skenario Game Edukasi & Ice Breaking Kelas Siap Main
+SPESIFIKASI GAME EDUKASI & ICE BREAKING
+Jenis Game Edukasi : ${gFormat}
+Mata Pelajaran : ${subject}
+Materi / Topik Utama : ${topic}
+Tingkat Peserta Didik : ${jenjangGame}${tujuanGame}
+Estimasi Durasi : ${gDuration}
+Tujuan Suasana Kelas : ${gEnergy}
+Karakter & Profil Lulusan : ${dimensionsGame}
+Kelengkapan Paket : ${gComponents}
+Platform AI Sasaran : ${targetAIName}
+
+KETENTUAN UMUM:
+1. Sesuaikan bahasa, tingkat kesulitan, dan gaya penyajian dengan karakteristik peserta didik tingkat ${jenjangGame}.
+2. Cantumkan Capaian Pembelajaran (CP) dan Tujuan Pembelajaran (TP) yang jelas dan terukur.
+
+STRUKTUR LENGKAP GAME EDUKASI & ICE BREAKING SIAP PAKAI:
+1. **Identitas Permainan, CP & TP**:
+   - Nama game yang memikat minat siswa ${data.gradeLevel || levelLabel} serta alur misi belajar "${topic}".
+   - Capaian Pembelajaran (CP) dan Tujuan Pembelajaran (TP) yang terukur.
+2. **Ice Breaking Pembuka & Pemanasan Fokus (2–4 Menit)**:
+   - Aktivitas Ice Breaking selaras "${gEnergy}" dan tema "${topic}", lengkap dengan Yel-Yel / Tepuk Fokus serta Kalimat Aba-Aba siap ucap guru.
+3. **Aturan Main, Persiapan & Sistem Skor (${gFormat})**:
+   - Pembagian regu/peserta, aturan giliran, batas waktu per babak, mekanisme pencatatan waktu tempuh, poin bonus, dan penentuan pemenang.
+4. **Konten Game Edukasi Lengkap Siap Main (Minimal 12–15 Tantangan Asli + Kunci Jawaban)**:
+   - Sajikan lengkap minimal 12–15 kartu soal, clue teka-teki, skenario pos escape room/treasure hunt, grid bingo, atau kartu peran sesuai jenis "${gFormat}" pada materi "${topic}" (${subject}), lengkap dengan kunci jawaban dan pembahasannya.
+5. **Panduan Eksekusi Menit demi Menit (${gDuration}) & Adaptasi Inklusif**:
+   - Rincian waktu dari pembukaan hingga refleksi penutup (debriefing), serta adaptasi untuk siswa pemalu atau butuh bimbingan.
+
+REKAP SKOR & BUKTI HASIL (WAJIB UNTUK MEDIA INTERAKTIF):
+1. Sajikan Tampilan Layar Akhir (Akhir Permainan) — atau format Kartu Rekap Skor Papan Akhir — yang menampilkan Skor Akhir dan Waktu Tempuh peserta didik.
+2. Sertakan Tombol/Instruksi "Screenshot / Unduh Rekap Hasil" agar siswa dapat mengirimkan bukti hasil kepada Guru.
+
+PERANGKAT PENILAIAN GURU (WAJIB DISERTAKAN):
+1. Rubrik Asesmen lengkap (Formatif dan Sumatif) beserta indikator dan skala penilaiannya.
+2. Lembar Observasi Karakter (8 Dimensi Lulusan: Keimanan & Ketakwaan terhadap Tuhan YME, Kewargaan, Penalaran Kritis, Kreativitas, Kolaborasi, Kemandirian, Kesehatan, dan Komunikasi) untuk mengamati sikap peserta didik.
+3. Kriteria Ketercapaian Tujuan Pembelajaran (KKTP) sebagai acuan ketuntasan.${extraGameNote}`;
+      }
+
+      return `Anda adalah Game Developer Edukasi Senior, Ahli Desain Instruksional Kurikulum Merdeka, dan Fasilitator Ice Breaking Interaktif untuk ${targetAIName}.
+
+TUGAS UTAMA — JADIKAN GAME EDUKASI YANG BISA LANGSUNG DIMAINKAN:
+LANGSUNG BUATKAN **GAME EDUKASI & ICE BREAKING INTERAKTIF YANG BISA DIMAINKAN SECARA NYATA** dalam bentuk **1 file kode aplikasi web lengkap (\`<!DOCTYPE html>...</html>\` HTML5 + CSS + JavaScript mandiri / Canva Code / Interactive Artifact)** yang dapat langsung dibuka, diklik, dan dimainkan oleh siswa maupun guru di layar proyektor kelas atau HP/laptop tanpa memerlukan file tambahan!
+
+[SPESIFIKASI GAME EDUKASI YANG DIBANGUN]
+- Jenis Game Edukasi : ${gFormat}
+- Mata Pelajaran : ${subject}
+- Materi / Topik Inti : ${topic}
+- Tingkat Peserta Didik : ${jenjangGame}${tujuanGame}
+- Estimasi Durasi Sesi : ${gDuration}
+- Tujuan Suasana Kelas : ${gEnergy}
+- Fokus Karakter & Nilai : ${dimensionsGame}
+- Kelengkapan Wajib : ${gComponents}
+- Platform AI Sasaran : ${targetAIName}
+
+KETENTUAN UMUM:
+1. Sesuaikan bahasa, tingkat kesulitan, dan gaya penyajian dengan karakteristik peserta didik tingkat ${jenjangGame}.
+2. Cantumkan Capaian Pembelajaran (CP) dan Tujuan Pembelajaran (TP) yang jelas dan terukur.
+
+[MEKANIK GAME EDUKASI & ICE BREAKING YANG WAJIB BISA DIMAINKAN]
+1. **Layar Awal, Identitas & Tampilan CP/TP**:
+   - Kolom isi **Nama Lengkap / Nama Regu** dan **Kelas**, pilihan Mode Bermain (**Solo Siswa** atau **Turnamen Antar-Regu**), serta kotak/accordion ringkas yang menampilkan **Capaian Pembelajaran (CP)** dan **Tujuan Pembelajaran (TP)** secara jelas dan terukur.
+2. **Babak Pemanasan: Ice Breaking Pembuka (2–4 Menit)**:
+   - Sediakan tombol interaktif **"Mulai Ice Breaking Kelas"** sebelum game inti dimulai: menampilkan 2–3 tantangan pemanasan ceria (${gEnergy}) lengkap dengan **Yel-Yel / Tepuk Fokus** bertema "${topic}", instruksi gerak singkat, dan **Timer Hitung Mundur Animasi** di layar agar seisi kelas antusias dan siap konsentrasi.
+3. **Gameplay Inti "${gFormat}" (Minimal 12–15 Tantangan Asli Materi "${topic}")**:
+   - Rancang antarmuka visual yang penuh warna, ramah siswa tingkat ${jenjangGame}, responsif di HP dan layar proyektor, dan **benar-benar berfungsi dimainkan** sesuai mekanik "${gFormat}"!
+   - Wajib berisi **minimal 12–15 soal / tantangan / teka-teki / misi berantai / kartu cocok / roda putar / papan petualangan asli** tentang "${topic}" (${subject}) — **DILARANG keras membuat soal placeholder/dummy**.
+   - Sertakan **Stopwatch / Timer Waktu Tempuh** berjalan real-time, **Skor Otomatis**, nyawa/kesempatan, tombol petunjuk (Hint), umpan balik pembahasan konsep setiap kali menjawab, serta **efek suara ceria menggunakan Web Audio API** (tanpa link MP3 eksternal).
+
+REKAP SKOR & BUKTI HASIL (WAJIB UNTUK MEDIA INTERAKTIF):
+1. Sajikan Tampilan Layar Akhir (Akhir Permainan) yang menampilkan Skor Akhir dan Waktu Tempuh peserta didik (lengkap Nama Siswa/Regu, Tanggal, Jumlah Jawaban Benar/Salah, serta Predikat Ketuntasan KKTP).
+2. Sertakan Tombol/Instruksi "Screenshot / Unduh Rekap Hasil" yang benar-benar bekerja (menggunakan HTML5 Canvas untuk mengunduh kartu gambar PNG bukti hasil belajar + panduan singkat cara mengirim screenshot/file ke Guru).
+
+PERANGKAT PENILAIAN GURU (WAJIB DISERTAKAN):
+1. Rubrik Asesmen lengkap (Formatif dan Sumatif) beserta indikator dan skala penilaiannya.
+2. Lembar Observasi Karakter (8 Dimensi Lulusan: Keimanan & Ketakwaan terhadap Tuhan YME, Kewargaan, Penalaran Kritis, Kreativitas, Kolaborasi, Kemandirian, Kesehatan, dan Komunikasi) untuk mengamati sikap peserta didik.
+3. Kriteria Ketercapaian Tujuan Pembelajaran (KKTP) sebagai acuan ketuntasan.
+
+[INSTRUKSI OUTPUT WAJIB]
+- Sajikan kode HTML5 lengkap 1 file utuh dari \`<!DOCTYPE html>\` sampai \`</html>\` (tanpa memotong kode dengan \`// ...\` atau placeholder).
+- Sertakan tab atau tombol **"Mode Guru / Perangkat Penilaian & Cetak"** di pojok layar game (atau tampilkan rapi sebagai lampiran terstruktur tepat di bawah kode game) agar Guru dapat langsung melihat, menyalin, maupun mencetak Rubrik Formatif & Sumatif, Lembar Observasi Karakter (8 Dimensi Lulusan), dan KKTP beserta kunci jawaban seluruh soal.${extraGameNote}`;
     }
 
     case 'modul': {

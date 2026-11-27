@@ -151,14 +151,24 @@ export const MEDIA_CATEGORIES: MediaCategory[] = [
     quickQuestions: [
       {
         field: 'gameFormat',
-        label: 'Jenis Game Edukasi',
+        label: 'Jenis Game Edukasi & Ice Breaking (15 Pilihan)',
         type: 'select',
         options: [
           'Game Tanpa Alat (Tebak Gerak, Kata Berantai, Tepuk Konsentrasi)',
           'Game Kuis Interaktif Cepat (Gaya Quizizz / Kahoot / Siapa Cepat)',
           'Teka-Teki Silang & Tebak Kata Misteri',
           'Roleplay & Simulasi Peran Sederhana',
-          'Estafet Pengetahuan / Tantangan Kelompok'
+          'Estafet Pengetahuan / Tantangan Kelompok',
+          'Escape Room Kelas & Misi Memecahkan Kode Rahasia (Teka-Teki Berantai)',
+          'Bingo Edukasi Materi (Pencocokan Konsep, Angka, Kosakata atau Simbol)',
+          'Papan Petualangan & Ular Tangga Edukatif (Board Game + Kartu Tantangan)',
+          'Jeopardy Papan Skor Kategori & Rebut Poin Bertingkat',
+          'Tebak Siapa Aku / Kartu Misteri Dahi (Headband & Pertanyaan Ya/Tidak)',
+          'Treasure Hunt & Pos Stasiun Jelajah Kelas (Misi Petunjuk Tersembunyi)',
+          'Roda Keberuntungan & Tantangan Acak (Spin the Wheel Materi)',
+          'Duel Cepat Papan Tulis & Rebut Kursi Konsep (Lomba Ketangkasan Tim)',
+          'Cocok Pasangan & Domino Konsep Kilat (Memory / Matching Race)',
+          'Game Digital Interaktif Web / Canva Code (Mini Game Siap Klik di Layar Kelas)'
         ],
         defaultValue: 'Game Tanpa Alat (Tebak Gerak, Kata Berantai, Tepuk Konsentrasi)',
       },
@@ -166,15 +176,42 @@ export const MEDIA_CATEGORIES: MediaCategory[] = [
         field: 'duration',
         label: 'Durasi Permainan',
         type: 'select',
-        options: ['5 Menit (Ice Breaking Awal Kelas)', '10-15 Menit (Penyegar di Tengah Materi)', '20-30 Menit (Aktivitas Inti Belajar)'],
-        defaultValue: '10-15 Menit (Penyegar di Tengah Materi)',
+        options: [
+          '5 Menit (Ice Breaking Pembuka Awal Kelas)',
+          '10-15 Menit (Ice Breaking & Penyegar di Tengah Materi)',
+          '20-30 Menit (Aktivitas Inti Game Edukasi Belajar)',
+          '35-45 Menit (Turnamen Kelas Lengkap 1 Jam Pelajaran)'
+        ],
+        defaultValue: '10-15 Menit (Ice Breaking & Penyegar di Tengah Materi)',
       },
       {
         field: 'classEnergy',
         label: 'Tujuan Suasana Kelas',
         type: 'pills',
-        options: ['Meningkatkan Fokus & Konsentrasi', 'Memecah Suasana Kantuk', 'Membangun Kerjasama Regu', 'Review Materi Menyenangkan'],
+        options: [
+          'Meningkatkan Fokus & Konsentrasi',
+          'Memecah Suasana Kantuk & Ceria',
+          'Membangun Kerjasama Regu',
+          'Review Materi Menyenangkan',
+          'Melatih Berpikir Kritis & Strategi',
+          'Ice Breaking Aktif Gerak & Yel-Yel'
+        ],
         defaultValue: 'Meningkatkan Fokus & Konsentrasi',
+      },
+      {
+        field: 'gameComponents',
+        label: 'Kelengkapan Paket Game Edukasi & Ice Breaking (Bisa Pilih Banyak)',
+        type: 'multi-pills',
+        options: [
+          'Game Edukasi Interaktif Siap Dimainkan (HTML5 / Canva Code)',
+          'Ice Breaking Pembuka (Yel-Yel, Tepuk Fokus & Timer Pemanasan)',
+          'CP & TP Terukur + Bahasa Sesuai Tingkat Peserta Didik',
+          'Layar Akhir Skor, Waktu Tempuh & Tombol Screenshot / Unduh Rekap Hasil',
+          'Perangkat Penilaian Guru (Rubrik Formatif & Sumatif, 8 Dimensi Lulusan, KKTP)',
+          '12–15+ Tantangan Asli Lengkap Kunci Jawaban & Pembahasan'
+        ],
+        defaultValue:
+          'Game Edukasi Interaktif Siap Dimainkan (HTML5 / Canva Code) • Ice Breaking Pembuka (Yel-Yel, Tepuk Fokus & Timer Pemanasan) • CP & TP Terukur + Bahasa Sesuai Tingkat Peserta Didik • Layar Akhir Skor, Waktu Tempuh & Tombol Screenshot / Unduh Rekap Hasil • Perangkat Penilaian Guru (Rubrik Formatif & Sumatif, 8 Dimensi Lulusan, KKTP)',
       }
     ],
   },
