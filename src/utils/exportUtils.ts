@@ -175,10 +175,14 @@ export function exportToWordDoc(
       <tr>
         <td style="width: 80%;">
           <div style="font-size: 9.5pt; font-weight: bold; color: #047857; text-transform: uppercase; letter-spacing: 1px;">
-            LEMBAR KERJA PESERTA DIDIK (LKPD) • KURIKULUM MERDEKA
+            ${
+              metadata.categoryTitle && metadata.categoryTitle.toLowerCase().includes('kuis')
+                ? 'LEMBAR KUIS & EVALUASI PESERTA DIDIK • KURIKULUM MERDEKA'
+                : 'LEMBAR KERJA PESERTA DIDIK (LKPD) • KURIKULUM MERDEKA'
+            }
           </div>
           <div style="font-size: 16pt; font-weight: bold; color: #0f172a; margin-top: 2px;">
-            ${metadata.topic || metadata.title}
+            ${metadata.title || metadata.topic}
           </div>
           <div style="font-size: 10.5pt; color: #334155; margin-top: 2px;">
             Mata Pelajaran: <b>${metadata.subject}</b> | Jenjang: <b>${metadata.gradeClass}</b>
@@ -268,71 +272,122 @@ export async function exportToImage(
   filename: string,
   format: 'png' | 'jpeg' = 'png'
 ): Promise<void> {
-  const canvas = await html2canvas(element, {
-    scale: 2, // 2x resolution for ultra-sharp text and images
-    useCORS: true,
-    backgroundColor: '#ffffff',
-    logging: false,
-    scrollX: 0,
-    scrollY: 0,
-  });
+  const prevTransform = element.style.transform;
+  element.style.transform = 'none';
 
-  const mimeType = format === 'jpeg' ? 'image/jpeg' : 'image/png';
-  const dataUrl = canvas.toDataURL(mimeType, 0.95);
+  try {
+    const canvas = await html2canvas(element, {
+      scale: 2,
+      useCORS: true,
+      backgroundColor: '#ffffff',
+      logging: false,
+      scrollX: 0,
+      scrollY: 0,
+    });
 
-  const a = document.createElement('a');
-  a.href = dataUrl;
-  a.download = `${filename.replace(/[/\\?%*:|"<>]/g, '-')}.${format}`;
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
+    const mimeType = format === 'jpeg' ? 'image/jpeg' : 'image/png';
+    const dataUrl = canvas.toDataURL(mimeType, 0.95);
+
+    const a = document.createElement('a');
+    a.href = dataUrl;
+    a.download = `${filename.replace(/[/\\?%*:|"<>]/g, '-')}.${format}`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+  } finally {
+    element.style.transform = prevTransform;
+  }
 }
 
 /**
- * 3. Export DOM element as standard PDF (.pdf) formatted for A4 Portrait printing
+ * 3. Export DOM element as standard print-ready PDF (.pdf) formatted for A4 Portrait printing.
+ * Automatically captures each `.a4-print-page` individually so multi-page workbooks/quizzes never clip text!
  */
 export async function exportToPdf(
   element: HTMLElement,
   filename: string
 ): Promise<void> {
-  const canvas = await html2canvas(element, {
-    scale: 2,
-    useCORS: true,
-    backgroundColor: '#ffffff',
-    logging: false,
-  });
+  const prevTransform = element.style.transform;
+  element.style.transform = 'none';
 
-  const imgData = canvas.toDataURL('image/png');
-  const pdf = new jsPDF({
-    orientation: 'portrait',
-    unit: 'mm',
-    format: 'a4',
-  });
+  try {
+    const pdf = new jsPDF({
+      orientation: 'portrait',
+      unit: 'mm',
+      format: 'a4',
+    });
 
-  const pageWidth = 210; // A4 width in mm
-  const pageHeight = 297; // A4 height in mm
-  const margin = 8;
-  const contentWidth = pageWidth - margin * 2;
-  const contentHeight = (canvas.height * contentWidth) / canvas.width;
+    const pageWidth = 210; // A4 width in mm
+    const pageHeight = 297; // A4 height in mm
+    const margin = 6;
+    const contentWidth = pageWidth - margin * 2;
+    const maxPageContentHeight = pageHeight - margin * 2;
 
-  // Single page fit if height is within A4 bounds with padding
-  if (contentHeight <= pageHeight - margin * 2) {
-    pdf.addImage(imgData, 'PNG', margin, margin, contentWidth, contentHeight);
-  } else {
-    // Multi-page handling
-    let heightLeft = contentHeight;
-    let position = margin;
+    const a4Pages = Array.from(element.querySelectorAll('.a4-print-page')) as HTMLElement[];
 
-    pdf.addImage(imgData, 'PNG', margin, position, contentWidth, contentHeight);
-    heightLeft -= pageHeight;
+    if (a4Pages.length > 0) {
+      let isFirstPdfPage = true;
 
-    while (heightLeft > 0) {
-      position = heightLeft - contentHeight + margin;
-      pdf.addPage();
-      pdf.addImage(imgData, 'PNG', margin, position, contentWidth, contentHeight);
-      heightLeft -= pageHeight;
+      for (const pageEl of a4Pages) {
+        const canvas = await html2canvas(pageEl, {
+          scale: 2,
+          useCORS: true,
+          backgroundColor: '#ffffff',
+          logging: false,
+          scrollX: 0,
+          scrollY: 0,
+        });
+
+        const imgData = canvas.toDataURL('image/png');
+        const naturalHeight = (canvas.height * contentWidth) / canvas.width;
+
+        if (!isFirstPdfPage) {
+          pdf.addPage();
+        }
+        isFirstPdfPage = false;
+
+        if (naturalHeight <= maxPageContentHeight) {
+          pdf.addImage(imgData, 'PNG', margin, margin, contentWidth, naturalHeight);
+        } else {
+          // Scale proportionally to fit cleanly onto one A4 page if slightly taller than 285mm
+          const fitScale = maxPageContentHeight / naturalHeight;
+          const fittedWidth = contentWidth * fitScale;
+          const fittedHeight = maxPageContentHeight;
+          const centeredX = (pageWidth - fittedWidth) / 2;
+          pdf.addImage(imgData, 'PNG', centeredX, margin, fittedWidth, fittedHeight);
+        }
+      }
+    } else {
+      const canvas = await html2canvas(element, {
+        scale: 2,
+        useCORS: true,
+        backgroundColor: '#ffffff',
+        logging: false,
+      });
+
+      const imgData = canvas.toDataURL('image/png');
+      const contentHeight = (canvas.height * contentWidth) / canvas.width;
+
+      if (contentHeight <= maxPageContentHeight) {
+        pdf.addImage(imgData, 'PNG', margin, margin, contentWidth, contentHeight);
+      } else {
+        let heightLeft = contentHeight;
+        let position = margin;
+
+        pdf.addImage(imgData, 'PNG', margin, position, contentWidth, contentHeight);
+        heightLeft -= pageHeight;
+
+        while (heightLeft > 0) {
+          position = heightLeft - contentHeight + margin;
+          pdf.addPage();
+          pdf.addImage(imgData, 'PNG', margin, position, contentWidth, contentHeight);
+          heightLeft -= pageHeight;
+        }
+      }
     }
-  }
 
-  pdf.save(`${filename.replace(/[/\\?%*:|"<>]/g, '-')}.pdf`);
+    pdf.save(`${filename.replace(/[/\\?%*:|"<>]/g, '-')}.pdf`);
+  } finally {
+    element.style.transform = prevTransform;
+  }
 }

@@ -46,8 +46,8 @@ export const AI_MODELS_LIST: AIModelOption[] = [
     id: 'claude',
     name: 'Claude AI',
     provider: 'Anthropic (Claude 3.7)',
-    badge: 'Pedagogis',
-    desc: 'Sangat halus dalam berbahasa Indonesia baku dan menyusun alur instruksional.',
+    badge: 'Rekomendasi Kuis',
+    desc: 'Sangat teliti menyusun soal HOTS, kisi-kisi, kunci jawaban, pembahasan detail, dan alur instruksional.',
     url: 'https://claude.ai/new',
     iconBg: 'bg-amber-600',
     popularForTeachers: true,
@@ -1378,5 +1378,355 @@ export const GENERAL_POSTER_AUDIENCES: string[] = [
   'Komunitas, Organisasi & Instansi',
   'Pelanggan / Pengunjung Umum',
 ];
+
+export interface QuizEvaluationPreset {
+  id: string;
+  name: string;
+  badge: string;
+  desc: string;
+  iconKey:
+    | 'brain'
+    | 'compass'
+    | 'zap'
+    | 'award'
+    | 'layers'
+    | 'book'
+    | 'check-square'
+    | 'git-compare'
+    | 'file-text'
+    | 'image'
+    | 'lightbulb'
+    | 'refresh'
+    | 'trophy'
+    | 'wrench'
+    | 'puzzle'
+    | 'globe'
+    | 'clipboard';
+  recommendedQuestions: number;
+  defaultDuration: string;
+  colorClass: string;
+}
+
+export const QUIZ_EVALUATION_DATABASE: QuizEvaluationPreset[] = [
+  {
+    id: 'hots-pg',
+    name: 'Pilihan Ganda HOTS (Analisis & Penalaran C4–C6)',
+    badge: 'HOTS C4–C6',
+    desc: 'Soal berbasis stimulus kasus nyata yang menguji penalaran tingkat tinggi dan analisis kritis.',
+    iconKey: 'brain',
+    recommendedQuestions: 10,
+    defaultDuration: '45 Menit',
+    colorClass: 'bg-amber-100 text-amber-800 border-amber-300',
+  },
+  {
+    id: 'diagnostik-awal',
+    name: 'Asesmen Diagnostik Awal (Pemetaan Kesiapan Belajar)',
+    badge: 'Diagnostik',
+    desc: 'Mengukur pengetahuan prasyarat & kesiapan siswa sebelum memulai topik materi baru.',
+    iconKey: 'compass',
+    recommendedQuestions: 10,
+    defaultDuration: '25 Menit',
+    colorClass: 'bg-sky-100 text-sky-800 border-sky-300',
+  },
+  {
+    id: 'formatif-harian',
+    name: 'Kuis Formatif Harian & Exit Ticket Cepat',
+    badge: 'Formatif',
+    desc: 'Evaluasi singkat di akhir pertemuan untuk mengecek ketercapaian Tujuan Pembelajaran.',
+    iconKey: 'zap',
+    recommendedQuestions: 5,
+    defaultDuration: '15 Menit',
+    colorClass: 'bg-emerald-100 text-emerald-800 border-emerald-300',
+  },
+  {
+    id: 'sumatif-lingkup',
+    name: 'Sumatif Akhir Lingkup Materi (SALM / Ulangan Harian)',
+    badge: 'SALM',
+    desc: 'Penilaian komprehensif satu bab/lingkup materi untuk mengukur ketuntasan KKTP siswa.',
+    iconKey: 'award',
+    recommendedQuestions: 15,
+    defaultDuration: '60 Menit',
+    colorClass: 'bg-purple-100 text-purple-800 border-purple-300',
+  },
+  {
+    id: 'sts-pts',
+    name: 'Sumatif Tengah Semester (STS / PTS)',
+    badge: 'STS / PTS',
+    desc: 'Paket evaluasi tengah semester terstruktur lengkap dengan kisi-kisi dan pedoman penskoran.',
+    iconKey: 'layers',
+    recommendedQuestions: 25,
+    defaultDuration: '90 Menit',
+    colorClass: 'bg-indigo-100 text-indigo-800 border-indigo-300',
+  },
+  {
+    id: 'sas-pas',
+    name: 'Sumatif Akhir Semester (SAS / PAS)',
+    badge: 'SAS / PAS',
+    desc: 'Naskah evaluasi akhir semester siap cetak A4 beserta sebaran level kognitif dan kunci jawaban.',
+    iconKey: 'clipboard',
+    recommendedQuestions: 30,
+    defaultDuration: '90 Menit',
+    colorClass: 'bg-rose-100 text-rose-800 border-rose-300',
+  },
+  {
+    id: 'akm-anbk',
+    name: 'Soal Literasi & Numerasi Berbasis AKM / ANBK',
+    badge: 'AKM / ANBK',
+    desc: 'Stimulus infografis/bacaan panjang dengan variasi PG, PG Kompleks, Menjodohkan, dan Uraian.',
+    iconKey: 'book',
+    recommendedQuestions: 10,
+    defaultDuration: '60 Menit',
+    colorClass: 'bg-cyan-100 text-cyan-800 border-cyan-300',
+  },
+  {
+    id: 'pg-kompleks',
+    name: 'Kuis Pilihan Ganda Kompleks (Multi-Jawaban Centang)',
+    badge: 'PG Kompleks',
+    desc: 'Siswa memilih lebih dari satu pernyataan benar untuk menguji ketelitian konseptual.',
+    iconKey: 'check-square',
+    recommendedQuestions: 10,
+    defaultDuration: '35 Menit',
+    colorClass: 'bg-teal-100 text-teal-800 border-teal-300',
+  },
+  {
+    id: 'menjodohkan-bs',
+    name: 'Menjodohkan & Benar/Salah Bersebab',
+    badge: 'Interaktif',
+    desc: 'Memasangkan konsep dengan fungsi/gambar dan menilai pernyataan disertai alasan logis.',
+    iconKey: 'git-compare',
+    recommendedQuestions: 10,
+    defaultDuration: '30 Menit',
+    colorClass: 'bg-lime-100 text-lime-800 border-lime-300',
+  },
+  {
+    id: 'isian-uraian',
+    name: 'Evaluasi Isian Singkat & Uraian Terstruktur',
+    badge: 'Uraian',
+    desc: 'Menggali kemampuan merangkai argumen, langkah pengerjaan, dan pemecahan masalah tertulis.',
+    iconKey: 'file-text',
+    recommendedQuestions: 10,
+    defaultDuration: '45 Menit',
+    colorClass: 'bg-orange-100 text-orange-800 border-orange-300',
+  },
+  {
+    id: 'stimulus-gambar',
+    name: 'Kuis Berbasis Gambar & Stimulus Visual Kontekstual',
+    badge: 'Visual Gambar',
+    desc: 'Setiap butir soal dilengkapi gambar/ikon ilustrasi dinamis untuk diamati dan dianalisis siswa.',
+    iconKey: 'image',
+    recommendedQuestions: 10,
+    defaultDuration: '40 Menit',
+    colorClass: 'bg-fuchsia-100 text-fuchsia-800 border-fuchsia-300',
+  },
+  {
+    id: 'studi-kasus',
+    name: 'Soal Berbasis Studi Kasus Nyata & Problem Solving',
+    badge: 'Studi Kasus',
+    desc: 'Menghadirkan skenario permasalahan kehidupan sehari-hari untuk dipecahkan siswa.',
+    iconKey: 'lightbulb',
+    recommendedQuestions: 10,
+    defaultDuration: '45 Menit',
+    colorClass: 'bg-yellow-100 text-yellow-800 border-yellow-300',
+  },
+  {
+    id: 'remedial-pengayaan',
+    name: 'Paket Soal Remedial & Pengayaan Berdiferensiasi',
+    badge: 'Berdiferensiasi',
+    desc: 'Soal bertingkat (Dasar untuk remedial dan Tantangan lanjut untuk pengayaan siswa mahir).',
+    iconKey: 'refresh',
+    recommendedQuestions: 15,
+    defaultDuration: '45 Menit',
+    colorClass: 'bg-violet-100 text-violet-800 border-violet-300',
+  },
+  {
+    id: 'olimpiade-osn',
+    name: 'Bank Soal Latihan Olimpiade / Kompetisi Sains (OSN)',
+    badge: 'Olimpiade',
+    desc: 'Soal eksplorasi bernalar tingkat lanjut berstandar kompetisi akademik beserta pembahasan.',
+    iconKey: 'trophy',
+    recommendedQuestions: 15,
+    defaultDuration: '90 Menit',
+    colorClass: 'bg-amber-100 text-amber-900 border-amber-400',
+  },
+  {
+    id: 'praktik-unjuk-kerja',
+    name: 'Asesmen Praktik, Proyek & Unjuk Kerja Siswa',
+    badge: 'Unjuk Kerja',
+    desc: 'Instrumen evaluasi tugas praktik, daftar cek kinerja, dan rubrik penilaian produk nyata.',
+    iconKey: 'wrench',
+    recommendedQuestions: 5,
+    defaultDuration: '70 Menit',
+    colorClass: 'bg-emerald-100 text-emerald-900 border-emerald-300',
+  },
+  {
+    id: 'teka-teki-konsep',
+    name: 'Kuis Teka-Teki Silang & Tebak Konsep Materi',
+    badge: 'Fun Quiz',
+    desc: 'Evaluasi menyenangkan berbasis petunjuk istilah penting dan pengisian kotak kata.',
+    iconKey: 'puzzle',
+    recommendedQuestions: 10,
+    defaultDuration: '30 Menit',
+    colorClass: 'bg-pink-100 text-pink-800 border-pink-300',
+  },
+  {
+    id: 'kearifan-lokal',
+    name: 'Evaluasi Kontekstual Bahasa & Kearifan Lokal Daerah',
+    badge: 'Budaya Daerah',
+    desc: 'Soal evaluasi yang memadukan konteks budaya, bahasa daerah, dan kearifan lokal nusantara.',
+    iconKey: 'globe',
+    recommendedQuestions: 10,
+    defaultDuration: '40 Menit',
+    colorClass: 'bg-teal-100 text-teal-900 border-teal-300',
+  },
+  {
+    id: 'kombinasi-lengkap',
+    name: 'Paket Evaluasi Campuran Lengkap (PG + PGK + Menjodohkan + Isian + Uraian)',
+    badge: 'Lengkap A4',
+    desc: 'Kombinasi lengkap berbagai bentuk soal standar evaluasi Kurikulum Merdeka siap cetak A4.',
+    iconKey: 'layers',
+    recommendedQuestions: 20,
+    defaultDuration: '60 Menit',
+    colorClass: 'bg-slate-100 text-slate-800 border-slate-300',
+  },
+];
+
+export function buildAutoQuizTitles(
+  quizTypeName: string,
+  subject: string,
+  topic: string,
+  gradeClass: string
+): string[] {
+  const cleanType = (quizTypeName || 'Kuis & Evaluasi').split('(')[0].trim();
+  const cleanTopic = (topic || 'Materi Pembelajaran').trim();
+  const cleanSubject = (subject || 'Mata Pelajaran').trim();
+  const cleanClass = (gradeClass || 'Kelas').trim();
+
+  return [
+    `${cleanType}: ${cleanTopic} (${cleanSubject} — ${cleanClass})`,
+    `Evaluasi ${cleanSubject} — ${cleanTopic} [${cleanType}]`,
+    `Lembar ${cleanType} Materi "${cleanTopic}" untuk ${cleanClass}`,
+    `Uji Kompetensi ${cleanClass}: ${cleanTopic} (${cleanType})`,
+  ];
+}
+
+export interface DynamicIllustrationProfile {
+  themeId: 'science' | 'math' | 'language' | 'social' | 'art' | 'tech' | 'sport' | 'general';
+  label: string;
+  accentBg: string;
+  accentBorder: string;
+  accentText: string;
+  badgeText: string;
+}
+
+export function getDynamicIllustrationProfile(
+  subject: string,
+  topic: string
+): DynamicIllustrationProfile {
+  const combined = `${subject} ${topic}`.toLowerCase();
+
+  if (
+    /ipa|ipas|biologi|fisika|kimia|sains|tumbuhan|ekosistem|air|cahaya|magnet|listrik|energi|sel|alam|fotosintesis/.test(
+      combined
+    )
+  ) {
+    return {
+      themeId: 'science',
+      label: 'Ilustrasi Sains & Laboratorium Alam',
+      accentBg: 'bg-emerald-50',
+      accentBorder: 'border-emerald-200',
+      accentText: 'text-emerald-800',
+      badgeText: 'Eksperimen & Fenomena Alam',
+    };
+  }
+
+  if (
+    /matematika|pecahan|bangun|sudut|bilangan|aljabar|geometri|kubus|data|statistik|luas|keliling|hitung|limit|integral/.test(
+      combined
+    )
+  ) {
+    return {
+      themeId: 'math',
+      label: 'Ilustrasi Geometri, Angka & Diagram',
+      accentBg: 'bg-sky-50',
+      accentBorder: 'border-sky-200',
+      accentText: 'text-sky-800',
+      badgeText: 'Visual Logika & Numerasi',
+    };
+  }
+
+  if (
+    /bahasa|literasi|cerita|puisi|pantun|baca|teks|banjar|inggris|madihin|fabel|huruf|kosakata/.test(
+      combined
+    )
+  ) {
+    return {
+      themeId: 'language',
+      label: 'Ilustrasi Literasi, Buku & Dialog',
+      accentBg: 'bg-amber-50',
+      accentBorder: 'border-amber-200',
+      accentText: 'text-amber-800',
+      badgeText: 'Literasi & Wacana Kontekstual',
+    };
+  }
+
+  if (
+    /seni|budaya|sasirangan|tari|musik|rupa|prakarya|kriya|ukir|lagu|warna/.test(combined)
+  ) {
+    return {
+      themeId: 'art',
+      label: 'Ilustrasi Seni, Motif & Budaya Nusantara',
+      accentBg: 'bg-fuchsia-50',
+      accentBorder: 'border-fuchsia-200',
+      accentText: 'text-fuchsia-800',
+      badgeText: 'Kreativitas & Seni Budaya',
+    };
+  }
+
+  if (
+    /informatika|koding|komputer|pemrograman|algoritma|digital|web|teknologi|bengkel|kejuruan|smk/.test(
+      combined
+    )
+  ) {
+    return {
+      themeId: 'tech',
+      label: 'Ilustrasi Teknologi, Koding & Vokasi',
+      accentBg: 'bg-indigo-50',
+      accentBorder: 'border-indigo-200',
+      accentText: 'text-indigo-800',
+      badgeText: 'STEM & Teknologi Digital',
+    };
+  }
+
+  if (/pjok|olahraga|jasmani|kesehatan|gizi|motorik/.test(combined)) {
+    return {
+      themeId: 'sport',
+      label: 'Ilustrasi Kebugaran & Kesehatan',
+      accentBg: 'bg-orange-50',
+      accentBorder: 'border-orange-200',
+      accentText: 'text-orange-800',
+      badgeText: 'Gerak Aktif & Kesehatan',
+    };
+  }
+
+  if (/pancasila|ppkn|ips|ekonomi|sejarah|geografi|sosiologi|p5|agama|pabp/.test(combined)) {
+    return {
+      themeId: 'social',
+      label: 'Ilustrasi Sosial, Peta & Kebhinekaan',
+      accentBg: 'bg-teal-50',
+      accentBorder: 'border-teal-200',
+      accentText: 'text-teal-800',
+      badgeText: 'Sosial & Profil Lulusan',
+    };
+  }
+
+  return {
+    themeId: 'general',
+    label: 'Ilustrasi Edukatif Kontekstual',
+    accentBg: 'bg-purple-50',
+    accentBorder: 'border-purple-200',
+    accentText: 'text-purple-800',
+    badgeText: 'Visual Pembelajaran Aktif',
+  };
+}
 
 

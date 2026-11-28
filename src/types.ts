@@ -86,6 +86,11 @@ export interface PromptFormData {
   generalPosterAudience?: string;
   generalPosterPoints?: string;
   generalPosterCta?: string;
+  quizTypeName?: string;
+  quizTitle?: string;
+  quizQuestionCount?: number;
+  quizShowIllustrations?: boolean;
+  quizIncludeAnswerKey?: boolean;
   additionalNotes?: string;
 }
 

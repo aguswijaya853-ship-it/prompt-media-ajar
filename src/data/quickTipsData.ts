@@ -111,7 +111,7 @@ export const QUICK_LEARNING_TIPS: Record<string, CategoryQuickTip> = {
     bestPractice:
       'Luangkan 5 menit terakhir khusus membedah 2 soal tersulit bersama perwakilan murid yang menjawab benar.',
     teacherNote:
-      'Untuk kelas tanpa gawai per siswa, tampilkan soal di proyektor dan gunakan kartu jawaban warna A-B-C-D dari kertas lipat.',
+      'Gunakan Claude AI sebagai AI rekomendasi utama untuk menyusun soal HOTS, pengecoh logis, kisi-kisi, dan pembahasan lengkap; untuk kelas tanpa gawai, tampilkan soal di proyektor dengan kartu jawaban A-B-C-D.',
   },
 
   game: {

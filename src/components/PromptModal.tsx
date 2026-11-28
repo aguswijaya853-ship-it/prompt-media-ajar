@@ -32,6 +32,10 @@ import {
   buildAutoLearningObjectives,
   GENERAL_POSTER_CATEGORIES,
   GENERAL_POSTER_AUDIENCES,
+  QUIZ_EVALUATION_DATABASE,
+  QuizEvaluationPreset,
+  buildAutoQuizTitles,
+  getDynamicIllustrationProfile,
 } from '../data/curriculumData';
 import { APP_THEMES } from '../data/themes';
 import { LkpdWorkbookView } from './LkpdWorkbookView';
@@ -74,6 +78,17 @@ import {
   Code2,
   Maximize2,
   Minimize2,
+  Brain,
+  Zap,
+  Award,
+  Compass,
+  ClipboardList,
+  KeyRound,
+  Lightbulb,
+  Trophy,
+  Wrench,
+  Puzzle,
+  GitCompare,
 } from 'lucide-react';
 
 interface PromptModalProps {
@@ -99,13 +114,14 @@ export const PromptModal: React.FC<PromptModalProps> = ({
   const isPresentasi = category.id === 'presentasi';
   const isModul = category.id === 'modul';
   const isLkpd = category.id === 'lkpd';
+  const isKuis = category.id === 'kuis';
   const isGame = category.id === 'game';
   const isInfografis = category.id === 'infografis';
   const isAudio = category.id === 'audio';
   const isVideo = category.id === 'video';
   const isCetak = category.id === 'cetak';
   const hasDirectOutputPrompt =
-    isLkpd || isGame || isInfografis || isAudio || isVideo || isCetak;
+    isLkpd || isKuis || isGame || isInfografis || isAudio || isVideo || isCetak;
 
   const [educationLevel, setEducationLevel] = useState<EducationLevel>(defaultLevel);
   const [gradeClass, setGradeClass] = useState<string>(
@@ -120,7 +136,7 @@ export const PromptModal: React.FC<PromptModalProps> = ({
   // Requirement 3: In PPT/Canva menu, AI Sasaran starts locked/defaulted to 'canva',
   // while still allowing the user to unlock or directly choose any other AI.
   const [targetAI, setTargetAI] = useState<TargetAI>(
-    isPresentasi ? 'canva' : isAudio ? 'suno' : isVideo ? 'invideo' : defaultAI
+    isPresentasi ? 'canva' : isKuis ? 'claude' : isAudio ? 'suno' : isVideo ? 'invideo' : defaultAI
   );
   const [isCanvaLocked, setIsCanvaLocked] = useState<boolean>(isPresentasi);
 
@@ -175,6 +191,13 @@ export const PromptModal: React.FC<PromptModalProps> = ({
   const [styleSearchQuery, setStyleSearchQuery] = useState<string>('');
   const [promptVariantMode, setPromptVariantMode] = useState<PromptOutputVariant>('filled');
 
+  // Kuis & Evaluasi synchronized database states
+  const [quizTitle, setQuizTitle] = useState<string>('');
+  const [quizTitleMode, setQuizTitleMode] = useState<'auto' | 'manual'>('auto');
+  const [quizShowIllustrations, setQuizShowIllustrations] = useState<boolean>(true);
+  const [quizIncludeAnswerKey, setQuizIncludeAnswerKey] = useState<boolean>(true);
+  const [quizSearchQuery, setQuizSearchQuery] = useState<string>('');
+
   // Modul Ajar specific configurations (Detailed Components Checklist & Custom Time Allocation)
   const [selectedModulComponents, setSelectedModulComponents] = useState<string[]>(
     MODUL_DETAILED_COMPONENTS
@@ -209,7 +232,7 @@ export const PromptModal: React.FC<PromptModalProps> = ({
 
   // Gemini Live Testing state & AI model selection in Test Tab
   const [selectedTestAI, setSelectedTestAI] = useState<TargetAI>(
-    isPresentasi ? 'canva' : isAudio ? 'suno' : isVideo ? 'invideo' : 'gemini'
+    isPresentasi ? 'canva' : isKuis ? 'claude' : isAudio ? 'suno' : isVideo ? 'invideo' : 'gemini'
   );
   const [testResult, setTestResult] = useState<string>('');
   const [isTesting, setIsTesting] = useState<boolean>(false);
@@ -221,6 +244,7 @@ export const PromptModal: React.FC<PromptModalProps> = ({
   const [exportingType, setExportingType] = useState<'word' | 'image' | 'pdf' | null>(null);
   const [showDownloadMenu, setShowDownloadMenu] = useState<boolean>(false);
   const aiResultRef = useRef<HTMLDivElement>(null);
+  const lastTestedPromptRef = useRef<string>('');
 
   const showNotice = (msg: string) => {
     setActionNotice(msg);
@@ -586,6 +610,95 @@ Format jawaban WAJIB HANYA berupa JSON string array tanpa markdown, contoh persi
     showNotice('File Game HTML5 berhasil diunduh dan siap dibuka di browser!');
   };
 
+  const activeQuizTypeName =
+    customAnswers.quizType || QUIZ_EVALUATION_DATABASE[0].name;
+
+  const autoQuizTitlePresets = useMemo(
+    () =>
+      buildAutoQuizTitles(
+        activeQuizTypeName,
+        subject,
+        effectiveDisplayTopic,
+        gradeClass
+      ),
+    [activeQuizTypeName, subject, effectiveDisplayTopic, gradeClass]
+  );
+
+  useEffect(() => {
+    if (isKuis && quizTitleMode === 'auto' && autoQuizTitlePresets.length > 0) {
+      setQuizTitle(autoQuizTitlePresets[0]);
+    }
+  }, [isKuis, quizTitleMode, autoQuizTitlePresets]);
+
+  const dynamicIllustrationProfile = useMemo(
+    () => getDynamicIllustrationProfile(subject, effectiveDisplayTopic),
+    [subject, effectiveDisplayTopic]
+  );
+
+  const filteredQuizDatabase = useMemo(() => {
+    const q = quizSearchQuery.trim().toLowerCase();
+    if (!q) return QUIZ_EVALUATION_DATABASE;
+    return QUIZ_EVALUATION_DATABASE.filter(
+      (item) =>
+        item.name.toLowerCase().includes(q) ||
+        item.badge.toLowerCase().includes(q) ||
+        item.desc.toLowerCase().includes(q)
+    );
+  }, [quizSearchQuery]);
+
+  const handleSelectQuizPreset = (preset: QuizEvaluationPreset) => {
+    const qDef = category.quickQuestions.find((item) => item.field === 'questionCount');
+    const matchedCountOpt = qDef?.options?.find(
+      (o) => parseInt(o, 10) === preset.recommendedQuestions
+    );
+    setCustomAnswers((prev) => ({
+      ...prev,
+      quizType: preset.name,
+      questionCount: matchedCountOpt || `${preset.recommendedQuestions} Soal`,
+    }));
+    setLkpdQuestionCount(preset.recommendedQuestions);
+  };
+
+  const renderQuizPresetIcon = (iconKey: QuizEvaluationPreset['iconKey']) => {
+    const cls = 'w-4 h-4 shrink-0';
+    switch (iconKey) {
+      case 'brain':
+        return <Brain className={cls} />;
+      case 'compass':
+        return <Compass className={cls} />;
+      case 'zap':
+        return <Zap className={cls} />;
+      case 'award':
+        return <Award className={cls} />;
+      case 'layers':
+        return <Layers className={cls} />;
+      case 'book':
+        return <BookOpen className={cls} />;
+      case 'check-square':
+        return <CheckSquare className={cls} />;
+      case 'git-compare':
+        return <GitCompare className={cls} />;
+      case 'file-text':
+        return <FileText className={cls} />;
+      case 'image':
+        return <ImageIcon className={cls} />;
+      case 'lightbulb':
+        return <Lightbulb className={cls} />;
+      case 'refresh':
+        return <RefreshCw className={cls} />;
+      case 'trophy':
+        return <Trophy className={cls} />;
+      case 'wrench':
+        return <Wrench className={cls} />;
+      case 'puzzle':
+        return <Puzzle className={cls} />;
+      case 'globe':
+        return <Globe className={cls} />;
+      default:
+        return <ClipboardList className={cls} />;
+    }
+  };
+
   // Build the live prompt
   const generatedPrompt = useMemo(() => {
     const effectiveAnswers = { ...customAnswers };
@@ -617,6 +730,11 @@ Format jawaban WAJIB HANYA berupa JSON string array tanpa markdown, contoh persi
       generalPosterAudience: isInfografis ? generalPosterAudience : undefined,
       generalPosterPoints: isInfografis ? generalPosterPoints : undefined,
       generalPosterCta: isInfografis ? generalPosterCta : undefined,
+      quizTypeName: isKuis ? activeQuizTypeName : undefined,
+      quizTitle: isKuis ? quizTitle || autoQuizTitlePresets[0] : undefined,
+      quizQuestionCount: isKuis ? lkpdQuestionCount : undefined,
+      quizShowIllustrations: isKuis ? quizShowIllustrations : undefined,
+      quizIncludeAnswerKey: isKuis ? quizIncludeAnswerKey : undefined,
     };
     return generateEducationalPrompt(
       category,
@@ -647,6 +765,7 @@ Format jawaban WAJIB HANYA berupa JSON string array tanpa markdown, contoh persi
     promptVariantMode,
     isModul,
     isInfografis,
+    isKuis,
     hasDirectOutputPrompt,
     visualScope,
     customVisualTypeName,
@@ -654,6 +773,11 @@ Format jawaban WAJIB HANYA berupa JSON string array tanpa markdown, contoh persi
     generalPosterAudience,
     generalPosterPoints,
     generalPosterCta,
+    activeQuizTypeName,
+    quizTitle,
+    autoQuizTitlePresets,
+    quizShowIllustrations,
+    quizIncludeAnswerKey,
   ]);
 
   const handleCopy = () => {
@@ -697,13 +821,16 @@ Format jawaban WAJIB HANYA berupa JSON string array tanpa markdown, contoh persi
     try {
       setExportingType('word');
       const content = testResult || generatedPrompt;
-      const docTitle = `${isLkpd ? 'LKPD' : category.title} - ${topic || category.defaultTopic}`;
+      const prefix = isKuis ? 'Kuis & Evaluasi' : isLkpd ? 'LKPD' : category.title;
+      const docTitle = isKuis
+        ? quizTitle || `${prefix} - ${effectiveDisplayTopic}`
+        : `${prefix} - ${effectiveDisplayTopic}`;
       exportToWordDoc(
-        `${isLkpd ? 'LKPD' : category.title}-${topic || category.defaultTopic}-${gradeClass}`,
+        `${prefix}-${effectiveDisplayTopic}-${gradeClass}`,
         content,
         {
           title: docTitle,
-          topic: topic || category.defaultTopic,
+          topic: effectiveDisplayTopic,
           subject,
           gradeClass,
           categoryTitle: category.title,
@@ -732,7 +859,7 @@ Format jawaban WAJIB HANYA berupa JSON string array tanpa markdown, contoh persi
       setExportingType('image');
       await exportToImage(
         targetElement,
-        `${isLkpd ? 'LKPD' : category.title}-${topic || category.defaultTopic}-${gradeClass}`,
+        `${isKuis ? 'Kuis-Evaluasi' : isLkpd ? 'LKPD' : category.title}-${effectiveDisplayTopic}-${gradeClass}`,
         'png'
       );
     } catch (e) {
@@ -757,7 +884,7 @@ Format jawaban WAJIB HANYA berupa JSON string array tanpa markdown, contoh persi
       setExportingType('pdf');
       await exportToPdf(
         targetElement,
-        `${isLkpd ? 'LKPD' : category.title}-${topic || category.defaultTopic}-${gradeClass}`
+        `${isKuis ? 'Kuis-Evaluasi' : isLkpd ? 'LKPD' : category.title}-${effectiveDisplayTopic}-${gradeClass}`
       );
     } catch (e) {
       console.error(e);
@@ -824,6 +951,7 @@ Format jawaban WAJIB HANYA berupa JSON string array tanpa markdown, contoh persi
   // Live Preview via server-side Gemini API with dynamic AI model selection
   const runLiveTestWithGemini = async (aiToTest?: TargetAI) => {
     const modelTarget = aiToTest || selectedTestAI;
+    lastTestedPromptRef.current = generatedPrompt;
     setIsTesting(true);
     setTestError('');
     setTestResult('');
@@ -979,8 +1107,8 @@ Format jawaban WAJIB HANYA berupa JSON string array tanpa markdown, contoh persi
   const activeTimeAllocConfig = MODUL_TIME_ALLOCATIONS_BY_LEVEL[educationLevel];
 
   return (
-    <div className="fixed inset-0 z-50 overflow-y-auto bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-2 sm:p-4">
-      <div className="relative w-full max-w-5xl bg-white rounded-3xl shadow-2xl border border-slate-200 overflow-hidden flex flex-col max-h-[94vh] animate-in fade-in zoom-in-95 duration-200">
+    <div className="fixed inset-0 z-50 overflow-y-auto bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-2 sm:p-4 print-modal-backdrop">
+      <div className="relative w-full max-w-5xl bg-white rounded-3xl shadow-2xl border border-slate-200 overflow-hidden flex flex-col max-h-[94vh] animate-in fade-in zoom-in-95 duration-200 print-modal-shell">
         {/* Header Bar */}
         <div
           className={`bg-gradient-to-r ${theme.headerGradient} text-white p-4 sm:px-6 flex items-center justify-between shadow-sm`}
@@ -1059,7 +1187,12 @@ Format jawaban WAJIB HANYA berupa JSON string array tanpa markdown, contoh persi
             >
               <FileSpreadsheet className="w-3.5 h-3.5" />
               <span>
-                Workbook A4{isLkpd ? ` (${lkpdPageCount} Hal · ${lkpdQuestionCount} Soal)` : ''}
+                Workbook A4
+                {isLkpd
+                  ? ` (${lkpdPageCount} Hal · ${lkpdQuestionCount} Soal)`
+                  : isKuis
+                  ? ` & Kunci (${lkpdQuestionCount} Soal)`
+                  : ''}
               </span>
             </button>
 
@@ -1067,7 +1200,10 @@ Format jawaban WAJIB HANYA berupa JSON string array tanpa markdown, contoh persi
             <button
               onClick={() => {
                 setActiveTab('test');
-                if (!testResult && !isTesting) {
+                if (
+                  !isTesting &&
+                  (!testResult || lastTestedPromptRef.current !== generatedPrompt)
+                ) {
                   runLiveTestWithGemini();
                 }
               }}
@@ -1113,6 +1249,25 @@ Format jawaban WAJIB HANYA berupa JSON string array tanpa markdown, contoh persi
                 )}
               </button>
             )}
+            {isKuis && (
+              <button
+                type="button"
+                onClick={() => handleSelectTargetAI('claude')}
+                title="Claude AI direkomendasikan untuk menyusun naskah Kuis & Evaluasi, kisi-kisi, pengecoh logis, serta pembahasan langkah demi langkah."
+                className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-[11px] font-bold transition whitespace-nowrap ${
+                  targetAI === 'claude'
+                    ? 'bg-amber-100 text-amber-950 border-amber-300'
+                    : 'bg-white text-amber-800 border-amber-200 hover:bg-amber-50'
+                }`}
+              >
+                <Star className="w-3 h-3 text-amber-600 fill-amber-500" />
+                <span>
+                  {targetAI === 'claude'
+                    ? 'Rekomendasi: Claude AI'
+                    : 'Pilih Rekomendasi: Claude AI'}
+                </span>
+              </button>
+            )}
             <span className="hidden sm:inline">AI Sasaran:</span>
             <select
               value={targetAI}
@@ -1143,7 +1298,7 @@ Format jawaban WAJIB HANYA berupa JSON string array tanpa markdown, contoh persi
         )}
 
         {/* Modal Body */}
-        <div className="flex-1 overflow-y-auto p-4 sm:p-6 bg-slate-50/50 space-y-5">
+        <div className="flex-1 overflow-y-auto p-4 sm:p-6 bg-slate-50/50 space-y-5 print-modal-body">
           {/* TAB 1: FORM CUSTOMIZATION */}
           {activeTab === 'form' && (
             <div className="space-y-5">
@@ -2181,7 +2336,7 @@ Format jawaban WAJIB HANYA berupa JSON string array tanpa markdown, contoh persi
                 </div>
               )}
 
-              {/* Card 2B: Spesifikasi Kategori Lainnya (Presentasi, Modul Ajar, Infografis, Audio, Video, Cetak, Literasi, dll.) */}
+              {/* Card 2B: Spesifikasi Kategori Lainnya (Kuis & Evaluasi, Presentasi, Modul Ajar, Infografis, Audio, Video, Cetak, Literasi, dll.) */}
               {!isLkpd && (
                 <div className="bg-white rounded-2xl p-4 sm:p-5 border border-slate-200 shadow-xs space-y-5">
                   <div className="flex items-center justify-between flex-wrap gap-2">
@@ -2189,7 +2344,306 @@ Format jawaban WAJIB HANYA berupa JSON string array tanpa markdown, contoh persi
                       <Sliders className="w-4 h-4" style={{ color: theme.primaryHex }} />
                       <span>2. Spesifikasi Khusus {category.categoryName}</span>
                     </div>
+
+                    {isKuis && (
+                      <button
+                        type="button"
+                        onClick={() => setActiveTab('workbook')}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-extrabold shadow-xs transition"
+                      >
+                        <FileSpreadsheet className="w-3.5 h-3.5" />
+                        <span>Pratinjau Workbook A4 &amp; Kunci →</span>
+                      </button>
+                    )}
                   </div>
+
+                  {/* Menu Database Kuis & Evaluasi + Gambar & Ikon Ilustrasi Dinamis + Sinkronisasi Workbook A4 */}
+                  {isKuis && (
+                    <div className="space-y-4">
+                      {/* Info Sinkronisasi Otomatis */}
+                      <div className="bg-amber-50/90 border border-amber-200 rounded-2xl p-3.5 space-y-2.5">
+                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                          <div className="text-xs font-extrabold text-amber-950 flex items-center gap-1.5">
+                            <ClipboardList className="w-4 h-4 text-amber-700 shrink-0" />
+                            <span>
+                              Database Kuis &amp; Evaluasi ({QUIZ_EVALUATION_DATABASE.length} Jenis) · Tersinkron ke Workbook A4 &amp; Kunci Jawaban
+                            </span>
+                          </div>
+                          <span
+                            className={`inline-flex items-center gap-1 text-[11px] font-bold px-2.5 py-0.5 rounded-full border ${dynamicIllustrationProfile.accentBg} ${dynamicIllustrationProfile.accentBorder} ${dynamicIllustrationProfile.accentText}`}
+                          >
+                            <Sparkles className="w-3 h-3" />
+                            <span>{dynamicIllustrationProfile.label}</span>
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-slate-600 leading-relaxed">
+                          Pilih nama kuis/evaluasi dari database di bawah. Prompt, tata letak{' '}
+                          <strong>Workbook A4 siap cetak PDF</strong>,{' '}
+                          <strong>gambar &amp; ikon ilustrasi dinamis</strong>, serta{' '}
+                          <strong>lembar Kunci Jawaban &amp; Pembahasan</strong> akan otomatis menyesuaikan.
+                        </p>
+
+                        {/* Rekomendasi AI Utama untuk Kuis & Evaluasi: Claude AI */}
+                        <div className="bg-white/90 border border-amber-200 rounded-xl p-2.5 space-y-2">
+                          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1.5">
+                            <span className="text-[11px] font-extrabold text-amber-950 flex items-center gap-1.5">
+                              <Star className="w-3.5 h-3.5 text-amber-500 fill-amber-400 shrink-0" />
+                              <span>
+                                Rekomendasi AI Kuis &amp; Evaluasi:{' '}
+                                <strong className="text-amber-700">Claude AI (Anthropic)</strong>
+                              </span>
+                            </span>
+                            <span className="text-[10.5px] text-slate-500">
+                              Unggul menyusun soal HOTS, kisi-kisi, pengecoh logis &amp; pembahasan detail
+                            </span>
+                          </div>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            {(['claude', 'chatgpt', 'gemini', 'dola', 'quizizz', 'deepseek'] as TargetAI[]).map(
+                              (aiId) => {
+                                const model = AI_MODELS_LIST.find((m) => m.id === aiId);
+                                if (!model) return null;
+                                const active = targetAI === aiId;
+                                const isRec = aiId === 'claude';
+                                return (
+                                  <button
+                                    key={aiId}
+                                    type="button"
+                                    onClick={() => {
+                                      handleSelectTargetAI(aiId);
+                                      setSelectedTestAI(aiId);
+                                    }}
+                                    className={`text-xs px-2.5 py-1 rounded-xl border font-bold transition whitespace-nowrap inline-flex items-center gap-1 ${
+                                      active
+                                        ? 'bg-amber-600 text-white border-amber-600 shadow-2xs'
+                                        : 'bg-amber-50/50 hover:bg-amber-100 text-slate-700 border-amber-200'
+                                    }`}
+                                  >
+                                    {active ? '✓ ' : ''}
+                                    <span>{model.name}</span>
+                                    {isRec && (
+                                      <span
+                                        className={`text-[10px] px-1.5 py-0.2 rounded-md ${
+                                          active
+                                            ? 'bg-amber-500 text-white'
+                                            : 'bg-amber-200/80 text-amber-950'
+                                        }`}
+                                      >
+                                        Rekomendasi
+                                      </span>
+                                    )}
+                                  </button>
+                                );
+                              }
+                            )}
+                          </div>
+                        </div>
+
+                        {/* Search filter for Quiz Database */}
+                        <div className="relative">
+                          <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                          <input
+                            type="text"
+                            value={quizSearchQuery}
+                            onChange={(e) => setQuizSearchQuery(e.target.value)}
+                            placeholder="Cari jenis kuis & evaluasi (misal: HOTS, AKM, Diagnostik, STS, SAS, Menjodohkan)..."
+                            className="w-full pl-8 pr-3 py-1.5 bg-white border border-amber-200 rounded-xl text-xs font-medium text-slate-800 focus:outline-hidden"
+                          />
+                        </div>
+
+                        {/* Visual Database Grid with Dynamic Icons */}
+                        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 max-h-64 overflow-y-auto p-0.5">
+                          {filteredQuizDatabase.map((preset) => {
+                            const isSelected = activeQuizTypeName === preset.name;
+                            return (
+                              <button
+                                key={preset.id}
+                                type="button"
+                                onClick={() => handleSelectQuizPreset(preset)}
+                                className={`p-2.5 rounded-xl border text-left transition flex flex-col justify-between gap-1.5 ${
+                                  isSelected
+                                    ? 'bg-white border-amber-600 ring-2 ring-amber-500/25 shadow-sm'
+                                    : 'bg-white/90 hover:bg-white border-amber-200/80 text-slate-700'
+                                }`}
+                              >
+                                <div className="flex items-start justify-between gap-2">
+                                  <div className="flex items-center gap-2 min-w-0">
+                                    <div
+                                      className={`w-7 h-7 rounded-lg flex items-center justify-center border shrink-0 ${preset.colorClass}`}
+                                    >
+                                      {renderQuizPresetIcon(preset.iconKey)}
+                                    </div>
+                                    <span className="text-[10px] font-extrabold px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 truncate">
+                                      {preset.badge}
+                                    </span>
+                                  </div>
+                                  {isSelected && (
+                                    <CheckCircle2 className="w-4 h-4 text-amber-600 shrink-0" />
+                                  )}
+                                </div>
+                                <div>
+                                  <div className="text-xs font-extrabold text-slate-900 leading-snug">
+                                    {preset.name}
+                                  </div>
+                                  <p className="text-[10.5px] text-slate-500 mt-0.5 line-clamp-2 leading-tight">
+                                    {preset.desc}
+                                  </p>
+                                </div>
+                                <div className="flex items-center justify-between text-[10px] font-bold text-amber-800 pt-1 border-t border-slate-100">
+                                  <span>Rekomen: {preset.recommendedQuestions} Soal</span>
+                                  <span>{preset.defaultDuration}</span>
+                                </div>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+
+                      {/* Judul Kuis Otomatis / Manual */}
+                      <div className="bg-slate-50 rounded-2xl p-3.5 border border-slate-200 space-y-2">
+                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                          <label className="text-xs font-extrabold text-slate-800 flex items-center gap-1.5">
+                            <FileText className="w-3.5 h-3.5 text-amber-600" />
+                            <span>Judul Naskah Kuis / Evaluasi (Sinkron ke Header A4):</span>
+                          </label>
+                          <div className="flex items-center gap-1 p-0.5 bg-white rounded-lg border border-slate-200 text-[11px] font-bold">
+                            <button
+                              type="button"
+                              onClick={() => setQuizTitleMode('auto')}
+                              className={`px-2.5 py-1 rounded-md transition ${
+                                quizTitleMode === 'auto'
+                                  ? 'bg-amber-600 text-white'
+                                  : 'text-slate-600 hover:text-slate-900'
+                              }`}
+                            >
+                              Otomatis
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setQuizTitleMode('manual')}
+                              className={`px-2.5 py-1 rounded-md transition ${
+                                quizTitleMode === 'manual'
+                                  ? 'bg-amber-600 text-white'
+                                  : 'text-slate-600 hover:text-slate-900'
+                              }`}
+                            >
+                              Tulis Sendiri
+                            </button>
+                          </div>
+                        </div>
+
+                        {quizTitleMode === 'auto' && (
+                          <div className="flex flex-wrap gap-1.5">
+                            {autoQuizTitlePresets.map((titleOpt) => {
+                              const selected = quizTitle === titleOpt;
+                              return (
+                                <button
+                                  key={titleOpt}
+                                  type="button"
+                                  onClick={() => setQuizTitle(titleOpt)}
+                                  className={`text-[11px] px-2.5 py-1.5 rounded-xl border text-left transition ${
+                                    selected
+                                      ? 'bg-amber-600 text-white border-amber-600 font-bold'
+                                      : 'bg-white hover:bg-amber-50 text-slate-700 border-slate-200'
+                                  }`}
+                                >
+                                  {selected ? '✓ ' : ''}
+                                  {titleOpt}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        )}
+
+                        <input
+                          type="text"
+                          value={quizTitle}
+                          onChange={(e) => {
+                            setQuizTitleMode('manual');
+                            setQuizTitle(e.target.value);
+                          }}
+                          placeholder="Judul naskah kuis/evaluasi yang tampil di header A4..."
+                          className="w-full bg-white border border-slate-300 rounded-xl px-3.5 py-2 text-xs font-bold text-slate-800 focus:outline-hidden"
+                        />
+                      </div>
+
+                      {/* Menu Gambar, Ikon Ilustrasi Dinamis & Kunci Jawaban */}
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                        <div className="bg-purple-50/70 border border-purple-200 rounded-2xl p-3.5 space-y-2.5">
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="text-xs font-extrabold text-purple-950 flex items-center gap-1.5">
+                              <ImageIcon className="w-4 h-4 text-purple-600" />
+                              <span>Gambar &amp; Ikon Ilustrasi Dinamis</span>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => setQuizShowIllustrations(!quizShowIllustrations)}
+                              className={`px-2.5 py-1 rounded-lg text-[11px] font-extrabold transition ${
+                                quizShowIllustrations
+                                  ? 'bg-purple-600 text-white'
+                                  : 'bg-white text-slate-600 border border-slate-300'
+                              }`}
+                            >
+                              {quizShowIllustrations ? '✓ Aktif' : 'Nonaktif'}
+                            </button>
+                          </div>
+                          <p className="text-[11px] text-slate-600 leading-snug">
+                            Menampilkan stimulus gambar vektor sesuai topik ({dynamicIllustrationProfile.badgeText}) dan ikon dinamis di setiap kartu soal.
+                          </p>
+                          <select
+                            value={illustrationStyle}
+                            onChange={(e) => setIllustrationStyle(e.target.value)}
+                            className="w-full bg-white border border-purple-200 rounded-xl px-3 py-1.5 text-xs font-bold text-purple-950 focus:outline-hidden"
+                          >
+                            {ILLUSTRATION_STYLES.map((style) => (
+                              <option key={style.id} value={style.name}>
+                                Gaya Ilustrasi: {style.name} ({style.badge})
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+
+                        <div className="bg-emerald-50/70 border border-emerald-200 rounded-2xl p-3.5 space-y-2.5">
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="text-xs font-extrabold text-emerald-950 flex items-center gap-1.5">
+                              <KeyRound className="w-4 h-4 text-emerald-700" />
+                              <span>Kunci Jawaban &amp; Ekspor PDF Siap Cetak</span>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const next = !quizIncludeAnswerKey;
+                                setQuizIncludeAnswerKey(next);
+                                setCustomAnswers((prev) => ({
+                                  ...prev,
+                                  includeAnswerKey: next
+                                    ? 'Lengkap Kunci Jawaban + Pembahasan Langkah Demi Langkah'
+                                    : 'Hanya Naskah Soal Siswa',
+                                }));
+                              }}
+                              className={`px-2.5 py-1 rounded-lg text-[11px] font-extrabold transition ${
+                                quizIncludeAnswerKey
+                                  ? 'bg-emerald-700 text-white'
+                                  : 'bg-white text-slate-600 border border-slate-300'
+                              }`}
+                            >
+                              {quizIncludeAnswerKey ? '✓ Kunci Tersinkron' : 'Tanpa Kunci'}
+                            </button>
+                          </div>
+                          <p className="text-[11px] text-slate-600 leading-snug">
+                            Menyertakan halaman terpisah berisi Kunci Jawaban, Pembahasan, Rubrik Skor &amp; KKTP serta menu Pratinjau Cetak sebelum dikirim ke printer.
+                          </p>
+                          <button
+                            type="button"
+                            onClick={() => setActiveTab('workbook')}
+                            className="w-full py-1.5 px-3 rounded-xl bg-white hover:bg-emerald-100 border border-emerald-300 text-emerald-900 text-xs font-extrabold flex items-center justify-center gap-1.5 transition"
+                          >
+                            <Printer className="w-3.5 h-3.5" />
+                            <span>Buka Pratinjau Cetak &amp; PDF Workbook A4</span>
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  )}
 
                   {/* Banner & Quick AI Selector untuk Game Edukasi & Ice Breaking */}
                   {isGame && (
@@ -2490,6 +2944,11 @@ Format jawaban WAJIB HANYA berupa JSON string array tanpa markdown, contoh persi
                   {/* Dynamic Category Questions */}
                   <div className="space-y-4">
                     {category.quickQuestions.map((q) => {
+                      // For Kuis, quizType is already rendered via the rich 18-item Visual Database Selector above
+                      if (isKuis && q.field === 'quizType') {
+                        return null;
+                      }
+
                       // REQUIREMENT 5C: Special Level & Phase-aware Alokasi Waktu for Modul Ajar
                       if (isModul && q.field === 'meetingCount' && activeTimeAllocConfig) {
                         const selectedAlloc =
@@ -2609,12 +3068,19 @@ Format jawaban WAJIB HANYA berupa JSON string array tanpa markdown, contoh persi
                             <>
                               <select
                                 value={customAnswers[q.field] || q.defaultValue || ''}
-                                onChange={(e) =>
+                                onChange={(e) => {
+                                  const nextVal = e.target.value;
                                   setCustomAnswers({
                                     ...customAnswers,
-                                    [q.field]: e.target.value,
-                                  })
-                                }
+                                    [q.field]: nextVal,
+                                  });
+                                  if (isKuis && q.field === 'questionCount') {
+                                    const parsed = parseInt(nextVal, 10);
+                                    if (!Number.isNaN(parsed) && parsed > 0) {
+                                      setLkpdQuestionCount(parsed);
+                                    }
+                                  }
+                                }}
                                 className="w-full bg-white border border-slate-300 rounded-xl px-3.5 py-2 text-sm font-semibold text-slate-800 focus:outline-hidden"
                               >
                                 {q.options.map((opt, idx) => (
@@ -3000,6 +3466,8 @@ Format jawaban WAJIB HANYA berupa JSON string array tanpa markdown, contoh persi
                     <span>
                       {isLkpd &&
                         `Prompt Desainer LKPD A4 (${lkpdPageCount} Halaman · ${lkpdQuestionCount} Soal · ${illustrationStyle})`}
+                      {isKuis &&
+                        `Prompt Kuis & Evaluasi Database (${activeQuizTypeName.split('(')[0].trim()} · ${lkpdQuestionCount} Soal · Kunci & Workbook A4)`}
                       {isGame &&
                         `Prompt Game Edukasi Siap Dimainkan + Perangkat Guru (${
                           customAnswers.duration || '10-15 Menit'
@@ -3045,6 +3513,8 @@ Format jawaban WAJIB HANYA berupa JSON string array tanpa markdown, contoh persi
                           ? 'Video 1–3 Menit Siap Putar'
                           : isCetak
                           ? 'Desain Cetak A4/A3'
+                          : isKuis
+                          ? 'Prompt Kuis Tersinkron (Siap Pakai)'
                           : 'Versi Terisi (Siap Pakai)'}
                       </span>
                     </button>
@@ -3094,6 +3564,7 @@ Format jawaban WAJIB HANYA berupa JSON string array tanpa markdown, contoh persi
           {activeTab === 'workbook' && (
             <div className="space-y-4">
               <LkpdWorkbookView
+                mode={isKuis ? 'kuis' : 'lkpd'}
                 topic={effectiveDisplayTopic}
                 subject={subject}
                 educationLevel={educationLevel}
@@ -3105,10 +3576,33 @@ Format jawaban WAJIB HANYA berupa JSON string array tanpa markdown, contoh persi
                 pictureActivities={selectedPictureActivities}
                 includeExercises={selectedExercises}
                 illustrationStyle={illustrationStyle}
+                quizTypeName={isKuis ? activeQuizTypeName : undefined}
+                quizTitle={isKuis ? quizTitle || autoQuizTitlePresets[0] : undefined}
+                showDynamicIllustrations={isKuis ? quizShowIllustrations : true}
+                includeAnswerKey={isKuis ? quizIncludeAnswerKey : false}
                 onPageCountChange={setLkpdPageCount}
-                onQuestionCountChange={setLkpdQuestionCount}
+                onQuestionCountChange={(count) => {
+                  setLkpdQuestionCount(count);
+                  if (isKuis) {
+                    const qDef = category.quickQuestions.find((q) => q.field === 'questionCount');
+                    const matchedOpt = qDef?.options?.find((o) => parseInt(o, 10) === count);
+                    setCustomAnswers((prev) => ({
+                      ...prev,
+                      questionCount: matchedOpt || `${count} Soal`,
+                    }));
+                  }
+                }}
                 onStyleChange={setIllustrationStyle}
                 onTypeChange={setLkpdType}
+                onQuizTypeChange={(qt) => {
+                  setCustomAnswers((prev) => ({ ...prev, quizType: qt }));
+                }}
+                onQuizTitleChange={(title) => {
+                  setQuizTitleMode('manual');
+                  setQuizTitle(title);
+                }}
+                onShowIllustrationsChange={setQuizShowIllustrations}
+                onIncludeAnswerKeyChange={setQuizIncludeAnswerKey}
               />
             </div>
           )}
@@ -3236,19 +3730,28 @@ Format jawaban WAJIB HANYA berupa JSON string array tanpa markdown, contoh persi
                 </div>
               </div>
 
-              {isTesting && (
+              {isTesting && !testResult && (
                 <div className="bg-white rounded-2xl p-8 border border-slate-200 text-center flex flex-col items-center justify-center space-y-3">
                   <Loader2 className="w-8 h-8 text-purple-600 animate-spin" />
                   <p className="text-sm font-bold text-slate-800">
                     Menyusun Media Ajar dengan AI ({selectedTestAI.toUpperCase()})...
                   </p>
                   <p className="text-xs text-slate-500">
-                    Menganalisis materi &ldquo;{topic}&rdquo; untuk {gradeClass}.
+                    Menganalisis materi &ldquo;{effectiveDisplayTopic}&rdquo; untuk {gradeClass}.
                   </p>
                 </div>
               )}
 
-              {testResult && !isTesting && (
+              {isTesting && testResult && (
+                <div className="bg-purple-50 border border-purple-200 rounded-xl px-4 py-2 flex items-center gap-2 text-xs font-bold text-purple-900">
+                  <Loader2 className="w-3.5 h-3.5 animate-spin text-purple-600 shrink-0" />
+                  <span>
+                    AI sedang menyusun &amp; melengkapi hasil secara langsung ({testResult.length} karakter)...
+                  </span>
+                </div>
+              )}
+
+              {testResult && (
                 <div className="space-y-3">
                   <div className="bg-white rounded-2xl p-3 sm:p-4 border border-slate-200 shadow-xs flex flex-wrap items-center justify-between gap-2.5">
                     <div className="flex items-center gap-2 text-xs font-bold text-purple-800">

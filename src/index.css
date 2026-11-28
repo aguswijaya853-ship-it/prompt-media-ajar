@@ -17,8 +17,43 @@
 
     header,
     nav,
-    .print\\:hidden {
+    .print\:hidden {
       display: none !important;
+    }
+
+    .print-modal-backdrop,
+    .print-modal-shell,
+    .print-modal-body {
+      position: static !important;
+      inset: auto !important;
+      overflow: visible !important;
+      max-height: none !important;
+      height: auto !important;
+      width: 100% !important;
+      max-width: 100% !important;
+      padding: 0 !important;
+      margin: 0 !important;
+      background: white !important;
+      border: none !important;
+      box-shadow: none !important;
+      border-radius: 0 !important;
+    }
+
+    .a4-print-page {
+      break-inside: avoid-page;
+      page-break-inside: avoid;
+      width: 100% !important;
+      min-height: 277mm !important;
+      box-shadow: none !important;
+      border: none !important;
+      border-radius: 0 !important;
+      margin: 0 !important;
+      padding: 6mm 8mm !important;
+    }
+
+    .a4-print-break {
+      break-after: page;
+      page-break-after: always;
     }
 
     /* Keep background colors and borders visible in print */

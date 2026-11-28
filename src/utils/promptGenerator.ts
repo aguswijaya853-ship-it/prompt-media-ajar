@@ -283,6 +283,29 @@ PERANGKAT PENILAIAN GURU (WAJIB DISERTAKAN):
 KETENTUAN OUTPUT:
 - Hasilkan 1 file HTML5 lengkap (\`<!DOCTYPE html>...</html>\`) yang langsung bisa dibuka dan dimainkan di browser tanpa ketergantungan file eksternal, serta sertakan tab/panel khusus Guru (atau lampiran rapi di bawahnya) yang memuat seluruh Perangkat Penilaian Guru di atas secara utuh tanpa ada bagian yang disingkat.`;
 
+export const RAW_KUIS_TEMPLATE_PROMPT = `Anda adalah Guru Profesional Kurikulum Merdeka, Penyusun Soal Evaluasi & Asesmen Pendidikan (AKM/HOTS), dan Spesialis Desain Naskah Ujian Sekolah Siap Cetak A4.
+
+Tugas Anda adalah LANGSUNG MENYUSUN NASKAH KUIS & EVALUASI LENGKAP SIAP PAKAI DAN SIAP CETAK A4 beserta KISI-KISI, GAMBAR/IKON ILUSTRASI STIMULUS, dan LEMBAR KUNCI JAWABAN + PEMBAHASAN sesuai nama kuis yang dipilih pengguna.
+
+SPESIFIKASI KUIS & EVALUASI
+Nama / Jenis Kuis & Evaluasi : [ TULIS NAMA / JENIS KUIS DARI DATABASE ]
+Judul Lembar Kuis : [ TULIS JUDUL KUIS / EVALUASI ]
+Mata Pelajaran : [ TULIS MATA PELAJARAN ]
+Materi / Topik Pokok : [ TULIS MATERI DARI DATABASE KURIKULUM ]
+Tingkat Peserta Didik : [Tingkat]
+Jumlah Butir Soal : [ 5 / 10 / 15 / 20 / 25 / 30 Soal ]
+Gaya Gambar & Ikon Ilustrasi : [ TULIS GAYA ILUSTRASI DINAMIS ]
+Kelengkapan Kunci Jawaban : Lengkap Kunci Jawaban, Pembahasan, Kisi-Kisi & Pedoman Penskoran
+
+STRUKTUR OUTPUT WAJIB:
+1. **Header Identitas Lembar Kuis A4**: Judul kuis resmi, mata pelajaran, kelas/fase, alokasi waktu, petunjuk pengerjaan, kolom Nama/Kelas/No. Absen/Nilai, serta Capaian Pembelajaran (CP) & Tujuan Pembelajaran (TP).
+2. **Kisi-Kisi Soal Otomatis**: Tabel berisi Nomor Soal, Indikator Soal, Materi, Level Kognitif (C1–C6 Bloom), dan Bentuk Soal.
+3. **Naskah Soal Lengkap (${'[Jumlah Soal]'} Butir)**:
+   - Setiap soal dilengkapi label ikon/tag stimulus visual atau deskripsi gambar ilustratif sesuai materi.
+   - Bahasa, tingkat kesulitan, dan opsi pengecoh disesuaikan dengan jenjang peserta didik.
+4. **Lembar Kunci Jawaban, Pembahasan & Pedoman Penskoran**:
+   - Tabel rekap kunci jawaban cepat, pembahasan langkah demi langkah tiap nomor, rumus konversi nilai akhir (\`Nilai = Skor Perolehan / Skor Maksimal × 100\`), serta Kriteria Ketercapaian Tujuan Pembelajaran (KKTP).`;
+
 export type PromptOutputVariant = 'filled' | 'raw' | 'blueprint';
 
 export function generateEducationalPrompt(
@@ -300,6 +323,7 @@ export function generateEducationalPrompt(
 
   if (resolvedVariant === 'raw') {
     if (category.id === 'lkpd') return RAW_LKPD_TEMPLATE_PROMPT;
+    if (category.id === 'kuis') return RAW_KUIS_TEMPLATE_PROMPT;
     if (category.id === 'game') return RAW_GAME_TEMPLATE_PROMPT;
     if (category.id === 'infografis') return RAW_INFOGRAFIS_TEMPLATE_PROMPT;
     if (category.id === 'audio') return RAW_AUDIO_TEMPLATE_PROMPT;
@@ -360,21 +384,91 @@ ${platformGuidance}
     }
 
     case 'kuis': {
-      const qType = customAnswers.quizType || 'Pilihan Ganda HOTS';
-      const qCount = customAnswers.questionCount || '10 Butir Soal';
-      const answerKey = customAnswers.includeAnswerKey || 'Lengkap Kunci + Pembahasan';
-      categorySpecificInstructions = `
-[DETAIL SPESIFIKASI SOAL & KUIS]
-- Bentuk / Tipe Soal: ${qType}
-- Jumlah Soal: ${qCount}
-- Tingkat Kesulitan: ${difficulty || 'HOTS (Higher Order Thinking Skills - C4, C5, C6 Bloom)'}
-- Kelengkapan Asesmen: ${answerKey}
-- Format Penulisan:
-  1. Sajikan stimulus kontekstual berupa cerita singkat, data, atau diagram nyata
-  2. Pertanyaan yang menguji nalar, bukan sekadar hafalan fakta
-  3. Opsi pilihan ganda A, B, C, D (atau E untuk SMA/SMK) dengan pengecoh (distractor) yang logis
-  4. Bagian Kunci Jawaban & Pembahasan Mendalam (jelaskan mengapa jawaban tersebut benar dan mengapa opsi lain salah)`;
-      break;
+      const qType =
+        data.quizTypeName ||
+        customAnswers.quizType ||
+        'Pilihan Ganda HOTS (Analisis & Penalaran C4–C6)';
+      const qTitle =
+        data.quizTitle && data.quizTitle.trim()
+          ? data.quizTitle.trim()
+          : `${qType.split('(')[0].trim()}: ${topic}`;
+      const qNumericCount =
+        data.quizQuestionCount && data.quizQuestionCount > 0
+          ? data.quizQuestionCount
+          : parseInt((customAnswers.questionCount || '10').replace(/\D+/g, ''), 10) || 10;
+      const qCountLabel = customAnswers.questionCount || `${qNumericCount} Butir Soal`;
+      const answerKey =
+        customAnswers.includeAnswerKey ||
+        'Lengkap Kunci Jawaban + Pembahasan Langkah Demi Langkah';
+      const qVisualFeatures =
+        customAnswers.quizVisualFeature ||
+        'Tampilkan Gambar Stimulus & Ikon Ilustrasi Dinamis per Soal • Sinkronisasi Otomatis ke Workbook A4 & Lembar Kunci Jawaban';
+      const qStyleArt = (data.illustrationStyle || 'Kartun Edukatif').trim();
+      const showVisualIcons = data.quizShowIllustrations !== false;
+      const includeKeyFlag = data.quizIncludeAnswerKey !== false;
+      const jenjangKuis = data.gradeLevel
+        ? `${data.gradeLevel} (${levelLabel})`
+        : levelLabel;
+      const tujuanKuis =
+        learningObjectives && learningObjectives.trim()
+          ? `\n- Tujuan Pembelajaran (TP) Acuan: ${learningObjectives.trim()}`
+          : '';
+      const dimKuis =
+        pancasilaDimensions && pancasilaDimensions.length > 0
+          ? pancasilaDimensions.join(', ')
+          : 'Bernalar Kritis, Mandiri, Kreatif';
+      const extraKuisNote =
+        additionalNotes && additionalNotes.trim()
+          ? `\n\n[CATATAN KHUSUS GURU]\n${additionalNotes.trim()}`
+          : '';
+
+      return `Anda adalah Konsultan Asesmen Kurikulum Merdeka Senior, Penulis Soal Evaluasi & AKM/HOTS Profesional, dan Perancang Naskah Kuis Siap Cetak A4 untuk ${targetAIName}.
+
+TUGAS UTAMA:
+LANGSUNG SUSUNKAN NASKAH **${qType.toUpperCase()}** YANG LENGKAP, OTENTIK, SIAP PAKAI, DAN TERSINKRON KE FORMAT WORKBOOK A4 BESERTA LEMBAR KUNCI JAWABANNYA!
+
+[IDENTITAS KUIS & EVALUASI (OTOMATIS DARI DATABASE)]
+- Nama / Jenis Kuis & Evaluasi : ${qType}
+- Judul Resmi Kuis / Evaluasi : ${qTitle}
+- Mata Pelajaran : ${subject}
+- Materi / Topik Pokok (Database Kurikulum) : ${topic}
+- Tingkat & Sasaran Peserta Didik : ${jenjangKuis}${tujuanKuis}
+- Jumlah Butir Soal : TEPAT ${qNumericCount} Butir Soal (${qCountLabel})
+- Tingkat Kesulitan : ${difficulty || 'Berjenjang (Mudah, Sedang, hingga HOTS C4–C6)'}
+- Fitur Gambar & Ikon Ilustrasi Dinamis : ${
+        showVisualIcons
+          ? `AKTIF — Gaya "${qStyleArt}" (${qVisualFeatures})`
+          : 'Teks Bersih Fokus Akademik'
+      }
+- Kelengkapan Kunci Jawaban & Asesmen : ${
+        includeKeyFlag
+          ? `${answerKey} (WAJIB DISERTAKAN LENGKAP)`
+          : answerKey
+      }
+- Dimensi Profil Lulusan : ${dimKuis}
+- Platform AI Sasaran : ${targetAIName}
+
+KETENTUAN PENYUSUNAN SESUAI NAMA KUIS "${qType}":
+1. **Header Lembar Kuis A4 Siap Cetak**:
+   - Cantumkan Judul "${qTitle}", Mata Pelajaran "${subject}", Kelas/Fase "${jenjangKuis}", Estimasi Waktu, Kolom Identitas Siswa (Nama, Kelas, No. Absen, Tanggal, Kotak Nilai), serta Capaian Pembelajaran (CP) & Tujuan Pembelajaran (TP).
+2. **Kisi-Kisi Penyusunan Soal (Tabel Rapi)**:
+   - Sebelum butir soal, tampilkan tabel kisi-kisi berisi: \`No Soal | Indikator Soal | Materi Pokok | Level Kognitif (C1–C6) | Bentuk Soal\`.
+3. **Naskah Soal Lengkap Tepat ${qNumericCount} Butir (Sesuai Karakter "${qType}")**:
+   - Susun TEPAT ${qNumericCount} soal asli bermutu tinggi mengenai "${topic}" (${subject}) — **DILARANG menyingkat soal atau menulis "dst."**.
+   - Sesuaikan format butir soal persis dengan jenis "${qType}" (misalnya: opsi A–D/E dengan pengecoh logis untuk Pilihan Ganda; tanda \`[ ]\` multi-jawaban untuk PG Kompleks; kolom kiri-kanan untuk Menjodohkan; pernyataan + alasan untuk Benar/Salah Bersebab; atau rubrik kasus nyata untuk AKM/Uraian).
+   ${
+     showVisualIcons
+       ? `- **Integrasi Gambar & Ikon Ilustrasi Dinamis (${qStyleArt})**: Pada soal yang relevan (minimal setiap kelompok stimulus & soal pengamatan), sertakan blok deskripsi **[Ilustrasi Stimulus Visual - Gaya ${qStyleArt}]** dan saran ikon indikator agar mudah divisualisasikan pada Workbook A4 maupun PDF siap cetak.`
+       : ''
+   }
+4. **Lembar Kunci Jawaban Lengkap, Pembahasan & Pedoman Penskoran (Terpisah Siap Cetak)**:
+   - Sajikan **Tabel Rekap Kunci Jawaban Cepat** (Nomor 1 s.d. ${qNumericCount}).
+   - Sajikan **Pembahasan Lengkap Langkah Demi Langkah** untuk setiap nomor (jelaskan alasan jawaban benar dan analisis mengapa pengecoh salah).
+   - Sertakan **Pedoman Penskoran, Bobot Nilai per Bentuk Soal, Rumus Nilai Akhir (\`Nilai = Skor Perolehan / Skor Maksimal × 100\`), serta Kriteria Ketercapaian Tujuan Pembelajaran (KKTP)**.${
+     differentiation
+       ? '\n5. **Catatan Diferensiasi Asesmen**: Berikan saran penyesuaian singkat bagi murid yang memerlukan bimbingan khusus dan tantangan pengayaan bagi murid mahir.'
+       : ''
+   }${extraKuisNote}`;
     }
 
     case 'game': {

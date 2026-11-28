@@ -109,29 +109,68 @@ export const MEDIA_CATEGORIES: MediaCategory[] = [
     quickQuestions: [
       {
         field: 'quizType',
-        label: 'Bentuk Soal',
+        label: 'Nama / Jenis Kuis & Evaluasi (18 Pilihan Database)',
         type: 'select',
         options: [
-          'Pilihan Ganda HOTS (Analisis & Penalaran)',
-          'Kombinasi (PG, Isian Singkat, & Uraian)',
+          'Pilihan Ganda HOTS (Analisis & Penalaran C4–C6)',
+          'Asesmen Diagnostik Awal (Pemetaan Kesiapan Belajar)',
+          'Kuis Formatif Harian & Exit Ticket Cepat',
+          'Sumatif Akhir Lingkup Materi (SALM / Ulangan Harian)',
+          'Sumatif Tengah Semester (STS / PTS)',
+          'Sumatif Akhir Semester (SAS / PAS)',
+          'Soal Literasi & Numerasi Berbasis AKM / ANBK',
+          'Kuis Pilihan Ganda Kompleks (Multi-Jawaban Centang)',
           'Menjodohkan & Benar/Salah Bersebab',
-          'Soal Berbasis Studi Kasus Nyata / AKM'
+          'Evaluasi Isian Singkat & Uraian Terstruktur',
+          'Kuis Berbasis Gambar & Stimulus Visual Kontekstual',
+          'Soal Berbasis Studi Kasus Nyata & Problem Solving',
+          'Paket Soal Remedial & Pengayaan Berdiferensiasi',
+          'Bank Soal Latihan Olimpiade / Kompetisi Sains (OSN)',
+          'Asesmen Praktik, Proyek & Unjuk Kerja Siswa',
+          'Kuis Teka-Teki Silang & Tebak Konsep Materi',
+          'Evaluasi Kontekstual Bahasa & Kearifan Lokal Daerah',
+          'Paket Evaluasi Campuran Lengkap (PG + PGK + Menjodohkan + Isian + Uraian)',
         ],
-        defaultValue: 'Pilihan Ganda HOTS (Analisis & Penalaran)',
+        defaultValue: 'Pilihan Ganda HOTS (Analisis & Penalaran C4–C6)',
       },
       {
         field: 'questionCount',
         label: 'Jumlah Butir Soal',
         type: 'select',
-        options: ['5 Soal (Kuis Singkat)', '10 Soal (Asesmen Harian)', '15 Soal (Penilaian Sumatif)', '20 Soal (Bank Soal)'],
+        options: [
+          '5 Soal (Kuis Kilat)',
+          '10 Soal (Asesmen Harian)',
+          '15 Soal (Evaluasi Menengah)',
+          '20 Soal (Sumatif Lingkup Materi)',
+          '25 Soal (Ujian Tengah Semester)',
+          '30 Soal (Sumatif Akhir Semester)',
+          '40 Soal (Bank Soal Lengkap)'
+        ],
         defaultValue: '10 Soal (Asesmen Harian)',
       },
       {
         field: 'includeAnswerKey',
-        label: 'Kelengkapan Jawaban',
+        label: 'Kelengkapan Kunci Jawaban & Asesmen',
         type: 'pills',
-        options: ['Lengkap Kunci + Pembahasan Langkah Demi Langkah', 'Dilengkapi Rubrik Penilaian Skor', 'Dilengkapi Kisi-kisi Soal'],
-        defaultValue: 'Lengkap Kunci + Pembahasan Langkah Demi Langkah',
+        options: [
+          'Lengkap Kunci Jawaban + Pembahasan Langkah Demi Langkah',
+          'Kunci Jawaban + Kisi-Kisi + Rubrik Penskoran',
+          'Kunci Jawaban Ringkas + Rumus Nilai Akhir'
+        ],
+        defaultValue: 'Lengkap Kunci Jawaban + Pembahasan Langkah Demi Langkah',
+      },
+      {
+        field: 'quizVisualFeature',
+        label: 'Fitur Gambar & Ikon Ilustrasi Dinamis pada Soal',
+        type: 'multi-pills',
+        options: [
+          'Tampilkan Gambar Stimulus & Ikon Ilustrasi Dinamis per Soal',
+          'Sinkronisasi Otomatis ke Workbook A4 & Lembar Kunci Jawaban',
+          'Sertakan Kisi-Kisi Sebaran Level Kognitif (C1–C6 Bloom)',
+          'Sertakan Kotak Skor, KKTP & Analisis Butir Soal Guru'
+        ],
+        defaultValue:
+          'Tampilkan Gambar Stimulus & Ikon Ilustrasi Dinamis per Soal • Sinkronisasi Otomatis ke Workbook A4 & Lembar Kunci Jawaban',
       }
     ],
   },
