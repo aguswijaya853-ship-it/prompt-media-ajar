@@ -339,7 +339,7 @@ function cssColorFunctionToRgba(colorExpr: string): string {
   const cached = colorConversionCache.get(key);
   if (cached) return cached;
 
-  if (/var\(|currentcolor/i.test(key)) {
+  if (/var\(|currentcolor|\bfrom\b/i.test(key)) {
     return 'rgba(100, 116, 139, 0.25)';
   }
 
@@ -348,12 +348,14 @@ function cssColorFunctionToRgba(colorExpr: string): string {
 
   ctx.clearRect(0, 0, 1, 1);
   // Reset fillStyle to a known sentinel so invalid expressions don't leak previous color
-  ctx.fillStyle = '#000001';
-  ctx.fillStyle = key;
-  // If browser failed to parse key, test transparency fallback
-  if (ctx.fillStyle === '#000001' && !key.includes('000001')) {
-    ctx.fillStyle = 'rgba(0, 0, 0, 0)';
+  ctx.fillStyle = '#010203';
+  try {
     ctx.fillStyle = key;
+  } catch {
+    return 'rgba(15, 23, 42, 0.85)';
+  }
+  if (ctx.fillStyle === '#010203') {
+    return 'rgba(15, 23, 42, 0.85)';
   }
   ctx.fillRect(0, 0, 1, 1);
   const data = ctx.getImageData(0, 0, 1, 1).data;
@@ -367,28 +369,81 @@ function cssColorFunctionToRgba(colorExpr: string): string {
   return normalized;
 }
 
+function resolveCssVarsBalanced(
+  input: string,
+  rootVars: Record<string, string>
+): string {
+  if (!input.includes('var(')) return input;
+  let current = input;
+
+  for (let pass = 0; pass < 4; pass++) {
+    if (!current.includes('var(')) break;
+    let out = '';
+    let i = 0;
+    let changed = false;
+
+    while (i < current.length) {
+      if (current.startsWith('var(', i)) {
+        const prevChar = i > 0 ? current[i - 1] : '';
+        if (!/[a-zA-Z0-9_-]/.test(prevChar)) {
+          const openIdx = i + 3;
+          let depth = 0;
+          let endIdx = openIdx;
+          let commaIdx = -1;
+
+          while (endIdx < current.length) {
+            const ch = current[endIdx];
+            if (ch === '(') depth++;
+            else if (ch === ')') {
+              depth--;
+              if (depth === 0) break;
+            } else if (ch === ',' && depth === 1 && commaIdx === -1) {
+              commaIdx = endIdx;
+            }
+            endIdx++;
+          }
+
+          if (depth === 0 && endIdx < current.length) {
+            const innerStart = openIdx + 1;
+            const varName = (
+              commaIdx !== -1
+                ? current.slice(innerStart, commaIdx)
+                : current.slice(innerStart, endIdx)
+            ).trim();
+            const fallback =
+              commaIdx !== -1 ? current.slice(commaIdx + 1, endIdx).trim() : '';
+
+            if (varName.startsWith('--')) {
+              const replacement =
+                rootVars[varName] ||
+                fallback ||
+                'rgba(100, 116, 139, 0.25)';
+              out += replacement;
+              i = endIdx + 1;
+              changed = true;
+              continue;
+            }
+          }
+        }
+      }
+      out += current[i];
+      i++;
+    }
+
+    current = out;
+    if (!changed) break;
+  }
+
+  return current;
+}
+
 function replaceBalancedColorFunctions(
   input: string,
   rootVars: Record<string, string>
 ): string {
   if (!input) return input;
 
-  // Resolve CSS var(--...) references up to 3 passes when vars are known
-  let resolved = input;
-  if (resolved.includes('var(')) {
-    for (let pass = 0; pass < 3; pass++) {
-      const next = resolved.replace(
-        /var\(\s*(--[a-zA-Z0-9_-]+)\s*(?:,\s*([^)]+))?\)/g,
-        (_m, varName: string, fallback?: string) => {
-          if (rootVars[varName]) return rootVars[varName];
-          return fallback ? fallback.trim() : 'rgba(100, 116, 139, 0.2)';
-        }
-      );
-      if (next === resolved) break;
-      resolved = next;
-    }
-  }
-
+  const resolved = resolveCssVarsBalanced(input, rootVars);
   const targetPrefixes = ['oklch(', 'oklab(', 'color-mix(', 'lch(', 'lab(', 'color('];
   let out = '';
   let i = 0;
@@ -398,7 +453,6 @@ function replaceBalancedColorFunctions(
     let matchedPrefix: string | null = null;
     for (const prefix of targetPrefixes) {
       if (lower.startsWith(prefix, i)) {
-        // Ensure it's not part of another identifier (e.g. my-color() )
         const prevChar = i > 0 ? resolved[i - 1] : '';
         if (!/[a-zA-Z0-9_-]/.test(prevChar)) {
           matchedPrefix = prefix;
@@ -432,16 +486,18 @@ function replaceBalancedColorFunctions(
       out += cssColorFunctionToRgba(fullExpr);
       i = endIdx + 1;
     } else {
-      out += resolved[i];
-      i++;
+      out += 'rgb(71, 85, 105)';
+      i = openIdx + 1;
     }
   }
 
-  // Strip modern CSS gradient color-space interpolation keywords unsupported by html2canvas
-  return out.replace(
-    /\s+in\s+(?:oklab|oklch|srgb-linear|srgb|display-p3|hsl|hwb|lab|lch)(?=\s*(?:,|to\s))/gi,
-    ''
-  );
+  // Strip modern CSS gradient color-space interpolation keywords & any stray unsupported tokens
+  return out
+    .replace(
+      /\s+in\s+(?:oklab|oklch|srgb-linear|srgb|display-p3|hsl|hwb|lab|lch)(?=\s*(?:,|to\s))/gi,
+      ''
+    )
+    .replace(/(?:oklch|oklab|color-mix|lch|lab)\([^)]*\)/gi, 'rgb(71, 85, 105)');
 }
 
 function collectRootCssVariables(): Record<string, string> {
@@ -457,6 +513,30 @@ function collectRootCssVariables(): Record<string, string> {
     }
   } catch {}
 
+  const extractVarsFromRules = (rules: CSSRuleList | undefined) => {
+    if (!rules) return;
+    for (const rule of Array.from(rules)) {
+      if (
+        rule instanceof CSSStyleRule &&
+        (rule.selectorText === ':root' ||
+          rule.selectorText.includes(':root') ||
+          rule.selectorText.includes(':host'))
+      ) {
+        for (let i = 0; i < rule.style.length; i++) {
+          const prop = rule.style[i];
+          if (prop.startsWith('--')) {
+            const val = rule.style.getPropertyValue(prop).trim();
+            if (val && !vars[prop]) vars[prop] = val;
+          }
+        }
+      } else if ('cssRules' in rule) {
+        try {
+          extractVarsFromRules((rule as CSSGroupingRule).cssRules);
+        } catch {}
+      }
+    }
+  };
+
   try {
     for (const sheet of Array.from(document.styleSheets)) {
       let rules: CSSRuleList | undefined;
@@ -465,23 +545,14 @@ function collectRootCssVariables(): Record<string, string> {
       } catch {
         continue;
       }
-      if (!rules) continue;
-      for (const rule of Array.from(rules)) {
-        if (rule instanceof CSSStyleRule && (rule.selectorText === ':root' || rule.selectorText.includes(':root'))) {
-          for (let i = 0; i < rule.style.length; i++) {
-            const prop = rule.style[i];
-            if (prop.startsWith('--')) {
-              const val = rule.style.getPropertyValue(prop).trim();
-              if (val && !vars[prop]) vars[prop] = val;
-            }
-          }
-        }
-      }
+      extractVarsFromRules(rules);
     }
   } catch {}
 
   return vars;
 }
+
+const UNSUPPORTED_COLOR_FN_REGEX = /oklch|oklab|color-mix|lch\(|lab\(|color\(/i;
 
 const COMPUTED_COLOR_PROPS = [
   'color',
@@ -493,9 +564,16 @@ const COMPUTED_COLOR_PROPS = [
   'borderLeftColor',
   'outlineColor',
   'textDecorationColor',
+  'textShadow',
+  'webkitTextStrokeColor',
   'boxShadow',
   'fill',
   'stroke',
+  'stopColor',
+  'floodColor',
+  'lightingColor',
+  'caretColor',
+  'columnRuleColor',
 ] as const;
 
 async function captureElementToCanvas(element: HTMLElement): Promise<HTMLCanvasElement> {
@@ -509,11 +587,18 @@ async function captureElementToCanvas(element: HTMLElement): Promise<HTMLCanvasE
     for (const prop of COMPUTED_COLOR_PROPS) {
       const rawVal = cs[prop];
       if (!rawVal || rawVal === 'none') continue;
-      if (/oklch|oklab|color-mix|lch\(|lab\(|color\(/i.test(rawVal)) {
+      if (UNSUPPORTED_COLOR_FN_REGEX.test(rawVal)) {
         snapshot[prop] = replaceBalancedColorFunctions(rawVal, rootVars);
-      } else if (prop !== 'backgroundImage' && prop !== 'boxShadow') {
+      } else if (
+        prop !== 'backgroundImage' &&
+        prop !== 'boxShadow' &&
+        prop !== 'textShadow'
+      ) {
         snapshot[prop] = rawVal;
       }
+    }
+    if (!snapshot.webkitTextStrokeColor && snapshot.color) {
+      snapshot.webkitTextStrokeColor = snapshot.color;
     }
     return snapshot;
   });
@@ -575,26 +660,64 @@ async function captureElementToCanvas(element: HTMLElement): Promise<HTMLCanvasE
       if (clonedDoc.documentElement) {
         clonedDoc.documentElement.style.color = docRootColor;
         clonedDoc.documentElement.style.backgroundColor = '#ffffff';
+        (clonedDoc.documentElement.style as any).webkitTextStrokeColor = docRootColor;
       }
       if (clonedDoc.body) {
         clonedDoc.body.style.color = docBodyColor;
         clonedDoc.body.style.backgroundColor = '#ffffff';
+        (clonedDoc.body.style as any).webkitTextStrokeColor = docBodyColor;
       }
 
       // 2. Apply normalized computed color overrides onto cloned target elements
       const clonedNodes = [clonedEl, ...Array.from(clonedEl.querySelectorAll('*'))];
-      clonedNodes.forEach((cNode, idx) => {
-        const snap = liveStyles[idx];
-        if (!snap) return;
-        const styleTarget = (cNode as HTMLElement | SVGElement).style;
-        if (!styleTarget) return;
-        for (const prop of COMPUTED_COLOR_PROPS) {
-          const val = snap[prop];
-          if (val) {
-            (styleTarget as any)[prop] = val;
+      if (clonedNodes.length === liveStyles.length) {
+        clonedNodes.forEach((cNode, idx) => {
+          const snap = liveStyles[idx];
+          if (!snap) return;
+          const styleTarget = (cNode as HTMLElement | SVGElement).style;
+          if (!styleTarget) return;
+          for (const prop of COMPUTED_COLOR_PROPS) {
+            const val = snap[prop];
+            if (val) {
+              (styleTarget as any)[prop] = val;
+            }
+          }
+        });
+      }
+
+      // 3. Final direct verification pass inside clonedDoc so NO oklch/oklab/color-mix survives on any HTML or SVG node
+      const clonedWin = clonedDoc.defaultView || window;
+      const attrNames = ['style', 'fill', 'stroke', 'stop-color', 'color'];
+      for (const cNode of clonedNodes) {
+        for (const attr of attrNames) {
+          const attrVal = cNode.getAttribute(attr);
+          if (attrVal && UNSUPPORTED_COLOR_FN_REGEX.test(attrVal)) {
+            cNode.setAttribute(attr, replaceBalancedColorFunctions(attrVal, rootVars));
           }
         }
-      });
+
+        const styleTarget = (cNode as HTMLElement | SVGElement).style;
+        if (!styleTarget) continue;
+        try {
+          const cs = clonedWin.getComputedStyle(cNode);
+          for (const prop of COMPUTED_COLOR_PROPS) {
+            const val = cs[prop];
+            if (val && UNSUPPORTED_COLOR_FN_REGEX.test(val)) {
+              (styleTarget as any)[prop] = replaceBalancedColorFunctions(val, rootVars);
+            }
+          }
+          // Guarantee SVG elements never fall back to an unsupported webkitTextStrokeColor
+          if (cNode instanceof SVGElement || cNode.tagName.toLowerCase() === 'svg') {
+            const safeCol = UNSUPPORTED_COLOR_FN_REGEX.test(cs.color || '')
+              ? replaceBalancedColorFunctions(cs.color, rootVars)
+              : cs.color || 'rgb(15, 23, 42)';
+            styleTarget.color = safeCol;
+            if (!cs.webkitTextStrokeColor || UNSUPPORTED_COLOR_FN_REGEX.test(cs.webkitTextStrokeColor)) {
+              (styleTarget as any).webkitTextStrokeColor = safeCol;
+            }
+          }
+        } catch {}
+      }
     },
   });
 }
