@@ -11,7 +11,7 @@ import { SettingsView } from './components/SettingsView';
 import { BottomNav, NavTab } from './components/BottomNav';
 import { ExamGeneratorView } from './components/ExamGeneratorView';
 import { MEDIA_CATEGORIES } from './data/mediaTypes';
-import { MediaCategory, SavedPrompt, PresetTemplate, TargetAI, EducationLevel, AppTheme } from './types';
+import { MediaCategory, SavedPrompt, PresetTemplate, TargetAI, EducationLevel, AppTheme, DocumentFontFamily } from './types';
 import { APP_THEMES } from './data/themes';
 import {
   Megaphone,
@@ -79,6 +79,19 @@ export default function App() {
     return 'SD_FASE_B';
   });
 
+  const [documentFont, setDocumentFont] = useState<DocumentFontFamily>(() => {
+    try {
+      const prefs = localStorage.getItem(STORAGE_PREFS_KEY);
+      if (prefs) {
+        const font = JSON.parse(prefs).documentFont;
+        if (font === 'times-new-roman' || font === 'arial' || font === 'calibri') {
+          return font;
+        }
+      }
+    } catch {}
+    return 'times-new-roman';
+  });
+
   // App color theme state
   const [currentTheme, setCurrentTheme] = useState<AppTheme>(() => {
     try {
@@ -104,12 +117,12 @@ export default function App() {
     try {
       localStorage.setItem(
         STORAGE_PREFS_KEY,
-        JSON.stringify({ defaultAI, defaultLevel })
+        JSON.stringify({ defaultAI, defaultLevel, documentFont })
       );
     } catch (e) {
       console.error(e);
     }
-  }, [defaultAI, defaultLevel]);
+  }, [defaultAI, defaultLevel, documentFont]);
 
   // Save theme
   useEffect(() => {
@@ -362,6 +375,7 @@ export default function App() {
           <ExamGeneratorView
             currentTheme={currentTheme}
             defaultAI={defaultAI}
+            documentFont={documentFont}
             initialShareId={initialShareId}
             onClearInitialShare={() => {
               setInitialShareId(null);
@@ -398,6 +412,8 @@ export default function App() {
             onUpdateDefaultAI={setDefaultAI}
             defaultLevel={defaultLevel}
             onUpdateDefaultLevel={setDefaultLevel}
+            documentFont={documentFont}
+            onUpdateDocumentFont={setDocumentFont}
             currentTheme={currentTheme}
             onUpdateTheme={setCurrentTheme}
             onClearFavorites={handleClearAllFavorites}
@@ -416,6 +432,7 @@ export default function App() {
           currentTheme={currentTheme}
           defaultAI={defaultAI}
           defaultLevel={defaultLevel}
+          documentFont={documentFont}
           onOpenExamGenerator={() => setCurrentTab('buat-soal')}
         />
       )}

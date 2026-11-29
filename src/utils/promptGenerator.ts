@@ -308,6 +308,165 @@ STRUKTUR OUTPUT WAJIB:
 
 export type PromptOutputVariant = 'filled' | 'raw' | 'blueprint';
 
+export interface DeepLearningModulPromptParams {
+  schoolName?: string;
+  authorName?: string;
+  subject: string;
+  gradeLevel: string;
+  levelLabel: string;
+  semester?: string;
+  academicYear?: string;
+  timeAllocation: string;
+  topic: string;
+  modulTopic?: string;
+  teachingModel: string;
+  curriculumComponents?: string;
+  learningObjectives?: string;
+  pancasilaDimensions?: string[];
+  differentiation?: boolean;
+  additionalNotes?: string;
+  targetAIName?: string;
+  referenceTemplateText?: string;
+}
+
+export function buildDeepLearningModulAjarPrompt(params: DeepLearningModulPromptParams): string {
+  const {
+    schoolName,
+    authorName,
+    subject,
+    gradeLevel,
+    levelLabel,
+    semester,
+    academicYear,
+    timeAllocation,
+    topic,
+    modulTopic,
+    teachingModel,
+    curriculumComponents,
+    learningObjectives,
+    pancasilaDimensions,
+    differentiation,
+    additionalNotes,
+    targetAIName,
+    referenceTemplateText,
+  } = params;
+
+  const selectedDims =
+    pancasilaDimensions && pancasilaDimensions.length > 0
+      ? pancasilaDimensions.slice(0, 3)
+      : ['Penalaran Kritis', 'Kreativitas', 'Kolaborasi'];
+
+  const refInstruction =
+    referenceTemplateText && referenceTemplateText.trim()
+      ? `\n[FILE / TEMPLATE REFERENSI DARI GURU]\nIkuti struktur, istilah, atau muatan materi berikut secara cermat:\n${referenceTemplateText.trim()}\n`
+      : '';
+
+  const tpInstruction =
+    learningObjectives && learningObjectives.trim()
+      ? learningObjectives.trim()
+      : `Rumuskan Tujuan Pembelajaran (TP) operasional dan terukur yang diturunkan dari Capaian Pembelajaran (CP) BSKAP No. 046 Tahun 2025 untuk materi "${topic}".`;
+
+  const extraNotes =
+    additionalNotes && additionalNotes.trim()
+      ? `\n[CATATAN KHUSUS GURU]\n${additionalNotes.trim()}\n`
+      : '';
+
+  const resolvedSchool = schoolName?.trim() || 'Satuan Pendidikan / Sekolah Indonesia';
+  const resolvedAuthor = authorName?.trim() || 'Guru Mata Pelajaran / Penyusun';
+  const resolvedYear = academicYear?.trim() || '2026/2027';
+  const resolvedTopic = modulTopic?.trim() || topic;
+  const resolvedTime = timeAllocation || '2 x 40 menit';
+
+  return `Anda adalah Konsultan Kurikulum Nasional Senior, Guru Penggerak, dan Ahli Desain Pembelajaran Mendalam (Deep Learning)${targetAIName ? ` untuk ${targetAIName}` : ''}.
+
+TUGAS UTAMA:
+Susunkan **MODUL AJAR PEMBELAJARAN MENDALAM (DEEP LEARNING)** yang lengkap, sistematis, profesional, dan langsung siap disalin atau diekspor ke Microsoft Word (A4 Potret, Margin Atas 2,5 cm, Bawah 2 cm, Kiri 3 cm, Kanan 2 cm, Font Times New Roman 12 pt/14 pt/16 pt, spasi 1,15, rata kiri-kanan, latar putih bersih tanpa gambar berat), berlandaskan **Capaian Pembelajaran (CP) Keputusan Kepala BSKAP No. 046 Tahun 2025**.
+Langsung mulai penulisan dokumen tanpa kata pengantar atau basa-basi pembuka.
+${refInstruction}
+[DATA INPUT PENYUSUNAN MODUL]
+- Judul Utama        : MODUL AJAR PEMBELAJARAN MENDALAM
+- Materi / Topik     : ${resolvedTopic}
+- Mata Pelajaran     : ${subject}
+- Kelas / Fase       : ${gradeLevel || levelLabel} (${levelLabel})
+- Semester           : ${semester?.trim() || 'Ganjil'}
+- Tahun Ajaran       : ${resolvedYear}
+- Penyusun           : ${resolvedAuthor}
+- Satuan Pendidikan  : ${resolvedSchool}
+- Alokasi Waktu      : ${resolvedTime}
+- Model Pembelajaran : ${teachingModel}
+- Fokus Paket Modul  : ${curriculumComponents || 'Modul Ajar Pembelajaran Mendalam Lengkap'}
+- Profil Lulusan (Maks. 3 Dimensi Utama) : ${selectedDims.join(', ')}
+- Tujuan Pembelajaran Acuan : ${tpInstruction}
+- Pembelajaran Berdiferensiasi : ${differentiation !== false ? 'Aktif (Konten, Proses, dan Produk)' : 'Standar Reguler'}
+
+[STRUKTUR WAJIB MODUL AJAR (HARUS BERURUTAN & LENGKAP)]
+
+---
+
+## BAGIAN 1 — INFORMASI UMUM
+
+Sajikan seluruh poin **a** sampai **k** berikut secara berurutan, jelas, dan rapi (gunakan **Tabel 2 Kolom \`Komponen | Keterangan\`** bergaris tipis rapi serta kotak penanda \`>\` untuk informasi penting):
+- **a. Identitas Modul**: Judul modul kreatif, kode/semester (${semester?.trim() || 'Ganjil'}), Tahun Ajaran (${resolvedYear}), serta keterkaitan CP 046 BSKAP Tahun 2025.
+- **b. Penyusun**: ${resolvedAuthor}
+- **c. Satuan Pendidikan**: ${resolvedSchool}
+- **d. Mata Pelajaran**: ${subject}
+- **e. Kelas/Fase**: ${gradeLevel || levelLabel} (${levelLabel})
+- **f. Alokasi Waktu**: ${resolvedTime}
+- **g. Kompetensi Awal**: Pengetahuan/keterampilan prasyarat sebelum mempelajari materi "${resolvedTopic}".
+- **h. Profil Pelajar Pancasila**: Uraikan penguatan dimensi Profil Pelajar Pancasila / 8 Dimensi Profil Lulusan yang berfokus pada **${selectedDims.join(', ')}** dalam konteks materi.
+- **i. Sarana dan Prasarana**: Alat, bahan, ruang belajar, media visual, dan perangkat digital pendukung.
+- **j. Target Peserta Didik**: Peserta didik reguler, dengan pencapaian tinggi (pengayaan), maupun yang memerlukan bimbingan (diferensiasi).
+- **k. Model Pembelajaran**: **${teachingModel}** berpendekatan Pembelajaran Mendalam (*Berkesadaran / Mindful, Bermakna / Meaningful, Menggembirakan / Joyful*).
+
+---
+
+## BAGIAN 2 — KOMPONEN INTI
+
+### a. Tujuan Pembelajaran
+- Rumuskan Tujuan Pembelajaran (TP) operasional dan terukur selaras **CP 046 BSKAP Tahun 2025**, serta sajikan dalam kotak penanda \`>\` agar menonjol.
+
+### b. Pemahaman Bermakna
+- Tuliskan manfaat kontekstual jangka panjang bagi kehidupan peserta didik dalam kotak penanda \`>\` (quote box).
+
+### c. Pertanyaan Pemantik
+- Susun 3–4 pertanyaan terbuka pemantik rasa ingin tahu dan berpikir kritis dalam kotak penanda \`>\`.
+
+### d. Kegiatan Pembelajaran (Pembukaan — Kegiatan Inti — Penutup)
+Sajikan dalam **Tabel 2 Kolom yang rapi (\`Tahapan & Alokasi Waktu | Langkah-Langkah Pembelajaran Mendalam\`)** dengan pembagian waktu tepat sejumlah **${resolvedTime}**:
+1. **Pembukaan**: Salam, doa, cek kehadiran & kesiapan belajar berkesadaran (*mindful*), apersepsi kontekstual, penyampaian Tujuan Pembelajaran, serta **1 Aktivitas Ice Breaking singkat** yang relevan dengan "${resolvedTopic}".
+2. **Kegiatan Inti** (Wajib memadukan sintaks resmi **${teachingModel}** dengan 3 tahap pengalaman Pembelajaran Mendalam secara rinci):
+   - **1) Tahap Memahami** — cantumkan label **[Berkesadaran / Bermakna]**: Eksplorasi konsep, studi stimulus, dan tanya jawab kritis.
+   - **2) Tahap Mengaplikasi** — cantumkan label **[Bermakna / Menggembirakan]**: Kolaborasi, penyelidikan/proyek, pemecahan masalah nyata, dan diferensiasi proses/produk.
+   - **3) Tahap Merefleksi** — cantumkan label **[Berkesadaran / Bermakna / Menggembirakan]**: Presentasi temuan, umpan balik konstruktif, dan pengaitan makna terhadap kehidupan nyata.
+3. **Penutup**: Menyimpulkan materi bersama murid, refleksi tertulis/lisan singkat, apresiasi, serta informasi tindak lanjut pertemuan berikutnya.
+
+### e. Asesmen (Diagnostik — Formatif — Sumatif)
+Susun rapi di luar tabel kegiatan pembelajaran dengan penomoran jelas:
+- **1. Asesmen Diagnostik (Awal)**: 3–4 pertanyaan pemetaan kesiapan belajar & peminatan murid beserta rencana tindak lanjutnya.
+- **2. Asesmen Formatif (Proses)**: Panduan observasi unjuk kerja/diskusi serta **Tabel Rubrik Penilaian Sikap (Skala 1–4: Perlu Bimbingan, Cukup, Baik, Sangat Baik)** untuk dimensi **${selectedDims.join(', ')}**.
+- **3. Asesmen Sumatif (Akhir)**: Minimal 5 butir soal evaluasi (campuran Pilihan Ganda & Uraian HOTS) lengkap dengan **Kunci Jawaban, Pembahasan Singkat, Pedoman Penskoran**, serta ringkasan **KKTP, Program Remedial, dan Pengayaan**.
+
+---
+
+## BAGIAN 3 — LAMPIRAN
+
+### a. Lembar Kerja Peserta Didik
+Sajikan LKPD siap pakai berisi: Kotak Identitas (Nama, Kelas, Kelompok, Tanggal), Tujuan LKPD, Petunjuk Pengerjaan, Langkah Aktivitas / Soal Penyelidikan Pembelajaran Mendalam lengkap ruang jawaban, dan Rubrik Penilaian LKPD.
+
+### b. Bahan Bacaan
+Sajikan ringkasan materi esensial untuk guru dan peserta didik dalam paragraf terstruktur serta **Tabel Ringkasan Konsep Kunci** agar mudah dipahami dan dicetak.
+
+### c. Glosarium
+Sajikan dalam **Tabel 3 Kolom urut alfabetis A–Z (\`No | Istilah | Definisi\`)** memuat minimal 8 istilah penting dari materi "${resolvedTopic}".
+
+### d. Daftar Pustaka
+Cantumkan referensi resmi termasuk Keputusan Kepala BSKAP No. 046 Tahun 2025, buku guru/siswa Kemendikbudristek terkait, dan sumber bacaan ilmiah relevan.
+${extraNotes}
+[ATURAN FORMAT OUTPUT MICROSOFT WORD]
+- Gunakan sintaks Heading (\`##\`, \`###\`), garis pemisah antar bagian (\`---\`), penanda kotak (\`>\`) untuk poin penting, dan tabel Markdown valid (\`| ... |\`) yang bersih.
+- Hindari penggunaan gambar berat atau karakter dekoratif berlebihan agar 100% bersih saat disalin ke Microsoft Word maupun diekspor ke PDF A4.`;
+}
+
 export function generateEducationalPrompt(
   category: MediaCategory,
   data: PromptFormData,
@@ -584,33 +743,44 @@ PERANGKAT PENILAIAN GURU (WAJIB DISERTAKAN):
     }
 
     case 'modul': {
-      const model = customAnswers.teachingModel || 'Problem Based Learning (PBL) - Pembelajaran Berbasis Masalah';
-      const comp = customAnswers.curriculumComponents || 'Paket Super Komplit + Lampiran LKPD, Bahan Bacaan, Media, Rubrik Analitik, Glosarium & Daftar Pustaka';
-      const meet = customAnswers.meetingCount || '1 Pertemuan (2 JP x 35 Menit = 70 Menit)';
-      const detailedList =
+      const model =
+        customAnswers.teachingModel ||
+        'Deep Learning (Mindful, Meaningful, & Joyful Learning)';
+      const comp =
+        customAnswers.curriculumComponents ||
+        'Modul Ajar Deep Learning Lengkap (Mindful, Meaningful, Joyful + 8 Dimensi Profil Lulusan)';
+      const meet = customAnswers.meetingCount || '2 x 40 menit';
+      const selectedDims =
+        pancasilaDimensions && pancasilaDimensions.length > 0
+          ? pancasilaDimensions.slice(0, 3)
+          : ['Penalaran Kritis', 'Kreativitas', 'Kolaborasi'];
+      const detailedListNote =
         data.modulComponentsList && data.modulComponentsList.length > 0
-          ? data.modulComponentsList.map((item, idx) => `   ${idx + 1}. ${item}`).join('\n')
-          : `   1. Identitas Modul Lengkap & Kompetensi Awal
-   2. Dimensi Profil Pelajar Pancasila, Sarana Prasarana & Target Peserta Didik
-   3. Capaian Pembelajaran (CP), Tujuan Pembelajaran (TP) & KKTP/IKTP
-   4. Pemahaman Bermakna & Pertanyaan Pemantik
-   5. Kegiatan Pembelajaran Detail (Pendahuluan, Inti sesuai Sintaks Model, Penutup)
-   6. Asesmen Diagnostik, Formatif, Sumatif + Rubrik Penilaian
-   7. Pengayaan, Remedial, Refleksi Guru & Siswa
-   8. Lampiran LKPD, Bahan Bacaan, Glosarium & Daftar Pustaka`;
+          ? `\nKomponen Tambahan Pilihan Guru:\n${data.modulComponentsList
+              .map((item, idx) => `${idx + 1}. ${item}`)
+              .join('\n')}`
+          : '';
 
-      categorySpecificInstructions = `
-[DETAIL KOMPONEN MODUL AJAR KURIKULUM MERDEKA]
-- Model Pembelajaran Utama: ${model}
-- Paket Struktur Modul: ${comp}
-- Alokasi Waktu (Sesuai Jenjang & Fase ${data.gradeLevel || levelLabel}): ${meet}
-- Daftar Komponen Wajib yang Harus Dihasilkan Secara Lengkap & Berurutan:
-${detailedList}
-- Ketentuan Penting Penyusunan:
-  * Rincikan pembagian menit pada Kegiatan Pendahuluan, Kegiatan Inti, dan Kegiatan Penutup agar total waktunya akurat sesuai alokasi "${meet}".
-  * Pada Kegiatan Inti, tuliskan secara eksplisit setiap tahapan/sintaks resmi dari model "${model}" beserta aktivitas guru dan aktivitas murid yang konkret.
-  * Sertakan instrumen penilaian beserta rubrik kriteria skor dan contoh butir soal HOTS lengkap kunci jawaban.`;
-      break;
+      return buildDeepLearningModulAjarPrompt({
+        schoolName: data.schoolName,
+        authorName: data.authorName,
+        subject,
+        gradeLevel: data.gradeLevel || levelLabel,
+        levelLabel,
+        semester: data.semester,
+        academicYear: data.academicYear || '2026/2027',
+        timeAllocation: meet,
+        topic,
+        modulTopic: data.modulTopic || topic,
+        teachingModel: model,
+        curriculumComponents: comp,
+        learningObjectives,
+        pancasilaDimensions: selectedDims,
+        differentiation,
+        referenceTemplateText: data.modulReferenceTemplate,
+        additionalNotes: `${additionalNotes || ''}${detailedListNote}`.trim(),
+        targetAIName,
+      });
     }
 
     case 'lkpd': {

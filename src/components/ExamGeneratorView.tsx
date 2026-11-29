@@ -1,5 +1,10 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
-import { AppTheme, TargetAI } from '../types';
+import {
+  AppTheme,
+  TargetAI,
+  DocumentFontFamily,
+  getDocumentFontOption,
+} from '../types';
 import { APP_THEMES } from '../data/themes';
 import {
   AI_MODELS_LIST,
@@ -40,11 +45,18 @@ import {
 } from './ExamVisualRenderer';
 import {
   exportToWordDoc,
+  exportStructuredExamToWordDoc,
+  copyFormattedExamToClipboard,
+  StructuredExamExportPayload,
   exportToPdf,
   exportToImage,
   exportToPrintHtml,
   triggerNativePrintWithFallback,
 } from '../utils/exportUtils';
+import {
+  ExamPrintPreviewModal,
+  PrintPreviewScope,
+} from './ExamPrintPreviewModal';
 import {
   Zap,
   ChevronUp,
@@ -95,11 +107,25 @@ import {
   BookCheck,
   FileCode2,
   ImagePlus,
+  Shuffle,
 } from 'lucide-react';
+
+interface CustomExamQuestion {
+  id: string;
+  typeLabel: string;
+  level: string;
+  difficultyLabel: 'Mudah' | 'Sedang' | 'Sulit';
+  stem: string;
+  optionsText: string;
+  answerKey: string;
+  scoreWeight: number;
+  explanation: string;
+}
 
 interface ExamGeneratorViewProps {
   currentTheme: AppTheme;
   defaultAI?: TargetAI;
+  documentFont?: DocumentFontFamily;
   initialShareId?: string | null;
   onClearInitialShare?: () => void;
   onSaveToFavorites?: (item: {
@@ -192,11 +218,13 @@ function extractReadableTextFromPdfBuffer(buffer: ArrayBuffer): string {
 
 export const ExamGeneratorView: React.FC<ExamGeneratorViewProps> = ({
   currentTheme,
+  documentFont = 'times-new-roman',
   initialShareId,
   onClearInitialShare,
   onSaveToFavorites,
 }) => {
   const theme = APP_THEMES[currentTheme] || APP_THEMES['forest-green'];
+  const fontOption = getDocumentFontOption(documentFont);
 
   // Saved identity (Nama Guru & Nama Sekolah) persisted in browser
   const [presetTeacherName, setPresetTeacherName] = useState<string>(() => {
@@ -293,14 +321,32 @@ export const ExamGeneratorView: React.FC<ExamGeneratorViewProps> = ({
   >('result');
   const [copiedPrompt, setCopiedPrompt] = useState<boolean>(false);
   const [copiedResult, setCopiedResult] = useState<boolean>(false);
+  const [copiedWordFormat, setCopiedWordFormat] = useState<boolean>(false);
   const [isExporting, setIsExporting] = useState<boolean>(false);
   const [bundlePrintMode, setBundlePrintMode] = useState<'none' | 'soal-kunci'>('none');
   const [customQuestionImages, setCustomQuestionImages] = useState<Record<number, string>>({});
   const [pendingUploadQuestionNo, setPendingUploadQuestionNo] = useState<number | null>(null);
+  const [showPrintPreviewModal, setShowPrintPreviewModal] = useState<boolean>(false);
+  const [printPreviewScope, setPrintPreviewScope] = useState<PrintPreviewScope>('naskah');
   const [showPrintFallbackModal, setShowPrintFallbackModal] = useState<{
     visible: boolean;
     mode: 'active' | 'bundle';
   }>({ visible: false, mode: 'active' });
+
+  // Automatic sequential numbering, shuffle, & manual custom question composer
+  const [shuffleSeed, setShuffleSeed] = useState<number>(0);
+  const [customQuestions, setCustomQuestions] = useState<CustomExamQuestion[]>([]);
+  const [showQuestionOrderTools, setShowQuestionOrderTools] = useState<boolean>(false);
+  const [newQType, setNewQType] = useState<string>('Pilihan Ganda');
+  const [newQLevel, setNewQLevel] = useState<string>('C3');
+  const [newQDiff, setNewQDiff] = useState<'Mudah' | 'Sedang' | 'Sulit'>('Sedang');
+  const [newQStem, setNewQStem] = useState<string>('');
+  const [newQOptions, setNewQOptions] = useState<string>(
+    'A. Opsi jawaban pertama\nB. Opsi jawaban kedua\nC. Opsi jawaban ketiga\nD. Opsi jawaban keempat'
+  );
+  const [newQAnswer, setNewQAnswer] = useState<string>('A');
+  const [newQWeight, setNewQWeight] = useState<number>(2);
+  const [newQExplanation, setNewQExplanation] = useState<string>('');
 
   const editorTopRef = useRef<HTMLDivElement>(null);
   const outputSectionRef = useRef<HTMLDivElement>(null);
@@ -500,10 +546,12 @@ export const ExamGeneratorView: React.FC<ExamGeneratorViewProps> = ({
     [config.language]
   );
 
-  const totalQuestionCount = useMemo(
+  const baseQuestionCount = useMemo(
     () => sumQuestionCounts(config.questionCounts),
     [config.questionCounts]
   );
+
+  const totalQuestionCount = baseQuestionCount + customQuestions.length;
 
   const totalDifficultyPct =
     config.difficulty.mudah + config.difficulty.sedang + config.difficulty.sulit;
@@ -1043,22 +1091,80 @@ Format jawaban WAJIB HANYA berupa JSON string array tanpa markdown.`;
 
   const handleExportCollaborationTeacherPackWord = () => {
     const pkgCfg = sharePayload?.configSnapshot || config;
-    const syncedMd = buildSynchronizedWordbookMarkdown();
-    exportToWordDoc(`Paket-Kolaborasi-Guru-${pkgCfg.subject}-${pkgCfg.gradeLabel}`, syncedMd, {
-      title: `PAKET KOLABORASI GURU (KISI-KISI & KUNCI JAWABAN) - ${pkgCfg.subject}`,
-      topic: pkgCfg.topic,
-      subject: pkgCfg.subject,
-      gradeClass: pkgCfg.gradeLabel,
-      categoryTitle: pkgCfg.schoolName || 'Kolaborasi Guru KKG/MGMP',
-      targetAI: pkgCfg.targetAI,
-      kopSoal: {
-        ...pkgCfg.kopSoal,
-        schoolName: pkgCfg.schoolName,
-        teacherName: pkgCfg.teacherName,
-      },
-      customQuestionImages,
-    });
-    flashNotice('Paket Guru (Kisi-Kisi, Naskah & Kunci Jawaban .doc) siap diunduh!');
+    if (!generatedOutput) {
+      exportStructuredExamToWordDoc(
+        `Paket-Kolaborasi-Guru-${pkgCfg.subject}-${pkgCfg.gradeLabel}`,
+        {
+          ...structuredExportPayload,
+          includeKisiKisi: true,
+          includeAnswerKey: true,
+          metadata: {
+            ...structuredExportPayload.metadata,
+            title: `PAKET KOLABORASI GURU (NASKAH, KISI-KISI & KUNCI JAWABAN) - ${pkgCfg.subject}`,
+            categoryTitle: pkgCfg.schoolName || 'Kolaborasi Guru KKG/MGMP',
+          },
+        }
+      );
+    } else {
+      const syncedMd = buildSynchronizedWordbookMarkdown();
+      exportToWordDoc(`Paket-Kolaborasi-Guru-${pkgCfg.subject}-${pkgCfg.gradeLabel}`, syncedMd, {
+        title: `PAKET KOLABORASI GURU (KISI-KISI & KUNCI JAWABAN) - ${pkgCfg.subject}`,
+        topic: pkgCfg.topic,
+        subject: pkgCfg.subject,
+        gradeClass: pkgCfg.gradeLabel,
+        categoryTitle: pkgCfg.schoolName || 'Kolaborasi Guru KKG/MGMP',
+        targetAI: pkgCfg.targetAI,
+        fontFamily: documentFont,
+        kopSoal: {
+          ...pkgCfg.kopSoal,
+          schoolName: pkgCfg.schoolName,
+          teacherName: pkgCfg.teacherName,
+        },
+        customQuestionImages,
+      });
+    }
+    flashNotice('Paket Guru (Naskah, Kunci Jawaban & Kisi-Kisi .doc) siap diunduh!');
+  };
+
+  const handleAddCustomQuestion = () => {
+    if (!newQStem.trim()) {
+      flashNotice('Tuliskan teks pertanyaan soal terlebih dahulu.');
+      return;
+    }
+    const added: CustomExamQuestion = {
+      id: `cq-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+      typeLabel: newQType,
+      level: newQLevel,
+      difficultyLabel: newQDiff,
+      stem: newQStem.trim(),
+      optionsText: newQOptions.trim(),
+      answerKey: newQAnswer.trim() || 'Sesuai rubrik guru',
+      scoreWeight: Math.max(1, Math.min(30, newQWeight || 2)),
+      explanation: newQExplanation.trim(),
+    };
+    setCustomQuestions((prev) => [...prev, added]);
+    setNewQStem('');
+    setNewQExplanation('');
+    flashNotice(
+      `Soal baru ditambahkan! Total soal sekarang ${totalQuestionCount + 1} dengan penomoran otomatis 1–${totalQuestionCount + 1}.`
+    );
+  };
+
+  const handleRemoveCustomQuestion = (id: string) => {
+    setCustomQuestions((prev) => prev.filter((q) => q.id !== id));
+    flashNotice('Soal tambahan dihapus dan nomor urut soal diperbarui otomatis.');
+  };
+
+  const handleShuffleQuestions = () => {
+    setShuffleSeed((prev) => prev + 1);
+    flashNotice(
+      `Urutan ${totalQuestionCount} soal diacak dengan penomoran otomatis tetap berurutan 1–${totalQuestionCount}!`
+    );
+  };
+
+  const handleResetQuestionOrder = () => {
+    setShuffleSeed(0);
+    flashNotice('Urutan soal dikembalikan ke susunan standar per bentuk soal (1–N).');
   };
 
   const handleGenerateExamNow = async () => {
@@ -1462,8 +1568,94 @@ Format jawaban WAJIB HANYA berupa JSON string array tanpa markdown.`;
       }
     }
 
-    return list;
-  }, [config, totalQuestionCount, activeDesignStyle.label]);
+    const customTypeCodeMap: Record<string, string> = {
+      'Pilihan Ganda': 'PG',
+      'Isian Singkat': 'IS',
+      'Essay / Uraian': 'UR',
+      'PG Kompleks': 'PGK',
+      'Benar / Salah': 'BS',
+      Menjodohkan: 'JD',
+      Urutan: 'UT',
+      'Isi Tabel': 'TB',
+      'Sebab-Akibat': 'SA',
+    };
+
+    const mappedCustom = customQuestions.map((cq, cIdx) => {
+      const hasOptions =
+        cq.typeLabel === 'Pilihan Ganda' ||
+        cq.typeLabel === 'PG Kompleks' ||
+        cq.typeLabel === 'Sebab-Akibat';
+      const parsedOptions = hasOptions
+        ? cq.optionsText
+            .split('\n')
+            .map((line) => line.trim())
+            .filter(Boolean)
+        : undefined;
+      const coreConcept =
+        cq.explanation ||
+        `Penguasaan konsep tambahan guru pada materi "${cleanTopic}" (${cq.level}).`;
+      const stepAnalysis = [
+        `Cermati stimulus dan pokok pertanyaan (${cq.typeLabel} · ${cq.level}).`,
+        `Cocokkan dengan konsep "${cleanTopic}" sesuai kunci: ${cq.answerKey}.`,
+      ];
+      const distractorNotes = `Soal tambahan guru (bobot ${cq.scoreWeight} poin).`;
+      return {
+        number: list.length + cIdx + 1,
+        typeLabel: cq.typeLabel,
+        sectionCode: customTypeCodeMap[cq.typeLabel] || 'PG',
+        level: cq.level,
+        difficultyLabel: cq.difficultyLabel,
+        visualRole: null as ExamVisualRole | null,
+        visualLabel: 'Teks / Soal Tambahan Guru',
+        imagePrompt: '',
+        indicator: `Menyelesaikan soal ${cq.typeLabel} materi ${cleanTopic} (${cq.level})`,
+        stem: cq.stem,
+        dataTable: undefined as { headers: string[]; rows: string[][] } | undefined,
+        options: parsedOptions && parsedOptions.length > 0 ? parsedOptions : undefined,
+        answerKey: cq.answerKey,
+        scoreWeight: cq.scoreWeight,
+        coreConcept,
+        stepAnalysis,
+        distractorNotes,
+        explanation: `${coreConcept} (${distractorNotes})`,
+      };
+    });
+
+    const combined = [...list, ...mappedCustom];
+
+    if (shuffleSeed > 0 && combined.length > 1) {
+      let s = (shuffleSeed * 2654435761 + 1013904223) >>> 0;
+      const nextRand = () => {
+        s = (Math.imul(s, 1664525) + 1013904223) >>> 0;
+        return s / 4294967296;
+      };
+      for (let i = combined.length - 1; i > 0; i--) {
+        const j = Math.floor(nextRand() * (i + 1));
+        const tmp = combined[i];
+        combined[i] = combined[j];
+        combined[j] = tmp;
+      }
+    }
+
+    // Automatic sequential numbering 1..N guaranteed after shuffle or manual additions
+    return combined.map((item, idx) => ({
+      ...item,
+      number: idx + 1,
+    }));
+  }, [config, totalQuestionCount, activeDesignStyle.label, customQuestions, shuffleSeed]);
+
+  const naskahSectionRomanMap = useMemo(() => {
+    const romanNumerals = ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X', 'XI', 'XII'];
+    const map = new Map<string, string>();
+    let idx = 0;
+    for (const q of structuredPreviewQuestions) {
+      if (!map.has(q.typeLabel)) {
+        map.set(q.typeLabel, romanNumerals[idx % romanNumerals.length]);
+        idx++;
+      }
+    }
+    return map;
+  }, [structuredPreviewQuestions]);
 
   const totalMaxScore = useMemo(
     () => structuredPreviewQuestions.reduce((acc, q) => acc + q.scoreWeight, 0),
@@ -1475,24 +1667,43 @@ Format jawaban WAJIB HANYA berupa JSON string array tanpa markdown.`;
     [config]
   );
 
-  // Automatic Multi-Page A4 Pagination for Naskah A4 (mirrors photo layout & keeps PDF sharp)
+  // Automatic Length-Aware Sequential Multi-Page A4 Pagination for Naskah A4
   const naskahPages = useMemo(() => {
     type QItem = (typeof structuredPreviewQuestions)[number];
     const pages: QItem[][] = [];
     if (structuredPreviewQuestions.length === 0) return pages;
 
     const getWeight = (q: QItem) => {
-      let w = 1.0;
-      if (q.visualRole) w += 1.45;
-      if (q.dataTable) w += 1.1;
-      if (q.typeLabel === 'Essay / Uraian' || q.typeLabel === 'Menjodohkan' || q.typeLabel === 'Isi Tabel') w += 0.45;
-      if (q.typeLabel === 'Isian Singkat' || q.typeLabel === 'Benar / Salah') w -= 0.25;
+      let w = 0.85;
+      // Stem text length weight
+      const stemLen = q.stem ? q.stem.length : 0;
+      if (stemLen > 120) {
+        w += Math.min(1.4, (stemLen - 120) / 160);
+      }
+      // Options length weight
+      if (q.options && q.options.length > 0) {
+        const optsChars = q.options.reduce((sum, o) => sum + o.length, 0);
+        w += 0.35 + Math.min(1.2, optsChars / 240);
+      }
+      // Visual / uploaded image weight
+      if (q.visualRole || customQuestionImages[q.number]) {
+        w += 1.65;
+      }
+      // Data table weight
+      if (q.dataTable) {
+        w += 0.9 + Math.min(1.0, (q.dataTable.rows?.length || 2) * 0.3);
+      }
+      // Question type space weight
+      if (q.typeLabel === 'Essay / Uraian') w += 0.7;
+      else if (q.typeLabel === 'Menjodohkan' || q.typeLabel === 'Isi Tabel') w += 0.5;
+      else if (q.typeLabel === 'Isian Singkat' || q.typeLabel === 'Benar / Salah') w -= 0.15;
+
       return Math.max(0.75, w);
     };
 
     const isIllustrated = (config.sheetLayoutMode || 'illustrated-lks') === 'illustrated-lks';
-    const firstPageBudget = isIllustrated && config.includeKisiKisi ? 6.2 : 7.4;
-    const nextPageBudget = 8.6;
+    const firstPageBudget = isIllustrated && config.includeKisiKisi ? 5.9 : 7.0;
+    const nextPageBudget = 8.4;
 
     let currentPage: QItem[] = [];
     let currentWeight = 0;
@@ -1500,7 +1711,8 @@ Format jawaban WAJIB HANYA berupa JSON string array tanpa markdown.`;
 
     for (const q of structuredPreviewQuestions) {
       const w = getWeight(q);
-      if (currentPage.length > 0 && (currentWeight + w > budget || currentPage.length >= (pages.length === 0 ? 7 : 8))) {
+      const maxPerPage = pages.length === 0 ? 7 : 8;
+      if (currentPage.length > 0 && (currentWeight + w > budget || currentPage.length >= maxPerPage)) {
         pages.push(currentPage);
         currentPage = [q];
         currentWeight = w;
@@ -1514,7 +1726,7 @@ Format jawaban WAJIB HANYA berupa JSON string array tanpa markdown.`;
       pages.push(currentPage);
     }
     return pages;
-  }, [structuredPreviewQuestions, config.sheetLayoutMode, config.includeKisiKisi]);
+  }, [structuredPreviewQuestions, config.sheetLayoutMode, config.includeKisiKisi, customQuestionImages]);
 
   // Automatic Multi-Page A4 Pagination for Kisi-Kisi
   const kisiPages = useMemo(() => {
@@ -1548,6 +1760,34 @@ Format jawaban WAJIB HANYA berupa JSON string array tanpa markdown.`;
     return pages;
   }, [structuredPreviewQuestions]);
 
+  const structuredExportPayload: StructuredExamExportPayload = useMemo(
+    () => ({
+      metadata: {
+        title: `${config.kopSoal.examHeaderTitle || config.assessmentType} - ${config.subject}`,
+        topic: config.topic,
+        subject: config.subject,
+        gradeClass: config.gradeLabel,
+        categoryTitle: config.schoolName || 'Kuis & Soal Evaluasi',
+        targetAI: config.targetAI,
+        fontFamily: documentFont,
+        kopSoal: {
+          ...config.kopSoal,
+          schoolName: config.schoolName,
+          teacherName: config.teacherName,
+        },
+        customQuestionImages,
+      },
+      assessmentType: config.assessmentType,
+      learningObjective: config.learningObjective,
+      includeKisiKisi: config.includeKisiKisi,
+      includeAnswerKey: config.includeAnswerKey,
+      includeScoringRubric: config.includeScoringRubric,
+      totalMaxScore,
+      questions: structuredPreviewQuestions,
+    }),
+    [config, customQuestionImages, totalMaxScore, structuredPreviewQuestions, documentFont]
+  );
+
   const buildSynchronizedWordbookMarkdown = () => {
     const kisiRows = structuredPreviewQuestions
       .map(
@@ -1570,12 +1810,12 @@ Format jawaban WAJIB HANYA berupa JSON string array tanpa markdown.`;
             const optsBlock = q.options
               ? `\n${q.options.join('\n')}`
               : '\nJawaban: ______________________________';
-            return `**Soal ${q.number}. [${q.typeLabel} — ${q.level} · ${q.difficultyLabel} · Bobot ${q.scoreWeight}]**${visBlock}\n${q.stem}${optsBlock}`;
+            return `**${q.number}. [${q.typeLabel} — ${q.level} · ${q.difficultyLabel} · Bobot ${q.scoreWeight}]**${visBlock}\n${q.stem}${optsBlock}`;
           })
           .join('\n\n');
         return `${pageBanner}${itemsMd}`;
       })
-      .join('\n\n---\n\n');
+      .join('\n\n---PAGEBREAK---\n\n');
 
     const kunciRows = structuredPreviewQuestions
       .map(
@@ -1596,9 +1836,9 @@ Format jawaban WAJIB HANYA berupa JSON string array tanpa markdown.`;
       .map((q) => `- **Soal #${q.number} (${q.visualLabel})**:\n  \`${q.imagePrompt.replace(/\n/g, ' ')}\``)
       .join('\n\n');
 
-    return `# ${config.kopSoal.examHeaderTitle || config.assessmentType}\n\n## A. Identitas Workbook A4\n- **Sekolah / Madrasah**: ${config.schoolName || '-'}\n- **Penyusun**: ${config.teacherName || '-'}\n- **Kurikulum**: ${activeCurriculum.descTitle}\n- **Jenjang / Kelas**: ${stageConfig.label} — ${config.gradeLabel}\n- **Mata Pelajaran**: ${config.subject}\n- **Topik / Materi**: ${config.topic}\n- **Gaya Desain Gambar**: ${activeDesignStyle.index}. ${activeDesignStyle.label}\n- **Jumlah Lembar Cetak**: ${naskahPages.length} Lembar A4 (${totalQuestionCount} Soal)\n\n---\n\n## B. Kisi-Kisi Penyusunan Soal\n| No | Indikator Soal | Bentuk Soal | Level | Kesulitan | Stimulus Visual |\n| :-: | :--- | :--- | :-: | :-: | :--- |\n${kisiRows}\n\n---\n\n## C. Naskah Soal Siap Cetak (${totalQuestionCount} Butir)\n\n${soalBody}\n\n---\n\n## D. Kunci Jawaban & Pembahasan Detail Menyeluruh (Skor Maks: ${totalMaxScore})\n| No | Bentuk Soal | Kunci Jawaban | Bobot | Pembahasan Langkah Demi Langkah |\n| :-: | :--- | :-: | :-: | :--- |\n${kunciRows}\n\n---\n\n## E. Prompt Hasil Jadi Lembar Soal Bergambar A4 (${illustratedSheetPrompts.length} Lembar)\n\n${sheetPromptRows}${
+    return `# ${config.kopSoal.examHeaderTitle || config.assessmentType}\n\n- **Sekolah / Madrasah**: ${config.schoolName || '-'}\n- **Penyusun**: ${config.teacherName || '-'}\n- **Kurikulum**: ${activeCurriculum.descTitle}\n- **Jenjang / Kelas**: ${stageConfig.label} — ${config.gradeLabel}\n- **Mata Pelajaran**: ${config.subject}\n- **Topik / Materi**: ${config.topic}\n\n### Petunjuk Pengerjaan\n1. Berdoalah sebelum mulai mengerjakan soal.\n2. Tulislah identitas diri pada kolom yang tersedia.\n3. Periksa kelengkapan nomor urut soal (1–${totalQuestionCount}) sebelum mengerjakan.\n4. Dahulukan soal yang dianggap mudah dan periksa kembali sebelum dikumpulkan.\n\n## A. Kisi-Kisi Penyusunan Soal\n| No | Indikator Soal | Bentuk Soal | Level | Kesulitan | Stimulus Visual |\n| :-: | :--- | :--- | :-: | :-: | :--- |\n${kisiRows}\n\n---PAGEBREAK---\n\n## B. Naskah Soal SAS Siap Cetak (${totalQuestionCount} Butir · ${naskahPages.length} Lembar A4)\n\n${soalBody}\n\n---PAGEBREAK---\n\n## C. Kunci Jawaban & Pembahasan Detail Menyeluruh (Halaman Terpisah · Skor Maks: ${totalMaxScore})\n| No | Bentuk Soal | Kunci Jawaban | Bobot | Pembahasan Langkah Demi Langkah |\n| :-: | :--- | :-: | :-: | :--- |\n${kunciRows}\n\n---PAGEBREAK---\n\n## D. Prompt Hasil Jadi Lembar Soal Bergambar A4 (${illustratedSheetPrompts.length} Lembar)\n\n${sheetPromptRows}${
       promptGambarRows
-        ? `\n\n---\n\n## F. Daftar Prompt Gambar Stimulus AI (Gaya: ${activeDesignStyle.label})\n\n${promptGambarRows}`
+        ? `\n\n---\n\n## E. Daftar Prompt Gambar Stimulus AI (Gaya: ${activeDesignStyle.label})\n\n${promptGambarRows}`
         : ''
     }`;
   };
@@ -1657,22 +1897,35 @@ Format jawaban WAJIB HANYA berupa JSON string array tanpa markdown.`;
   };
 
   const handleExportWord = () => {
-    const content = generatedOutput || buildSynchronizedWordbookMarkdown();
-    exportToWordDoc(`Wordbook-A4-${config.subject}-${config.gradeLabel}`, content, {
-      title: `${config.kopSoal.examHeaderTitle || config.assessmentType} - ${config.subject}`,
-      topic: config.topic,
-      subject: config.subject,
-      gradeClass: config.gradeLabel,
-      categoryTitle: config.schoolName || 'Kuis & Soal Evaluasi',
-      targetAI: config.targetAI,
-      kopSoal: {
-        ...config.kopSoal,
-        schoolName: config.schoolName,
-        teacherName: config.teacherName,
-      },
-      customQuestionImages,
-    });
-    flashNotice('Dokumen Wordbook A4 (.doc) siap diunduh!');
+    if (!generatedOutput) {
+      exportStructuredExamToWordDoc(
+        `Wordbook-A4-${config.subject}-${config.gradeLabel}`,
+        structuredExportPayload
+      );
+    } else {
+      exportToWordDoc(
+        `Wordbook-A4-${config.subject}-${config.gradeLabel}`,
+        generatedOutput,
+        structuredExportPayload.metadata
+      );
+    }
+    flashNotice(
+      `Dokumen Wordbook A4 (.doc · ${fontOption.shortName} 12pt · Naskah & Kunci Terpisah) siap diunduh!`
+    );
+  };
+
+  const handleCopyFormattedWord = async (): Promise<boolean> => {
+    const ok = await copyFormattedExamToClipboard(structuredExportPayload);
+    if (ok) {
+      setCopiedWordFormat(true);
+      setTimeout(() => setCopiedWordFormat(false), 2400);
+      flashNotice(
+        `Naskah Soal + Kunci Jawaban rapi tersalin! Tinggal tempel (Ctrl+V) ke Microsoft Word (${fontOption.shortName} 12pt).`
+      );
+    } else {
+      flashNotice('Gagal menyalin otomatis. Silakan gunakan tombol Unduh Word (.doc).');
+    }
+    return ok;
   };
 
   const handleExportPrintHtml = (forceBundle = false) => {
@@ -1681,7 +1934,8 @@ Format jawaban WAJIB HANYA berupa JSON string array tanpa markdown.`;
       exportToPrintHtml(
         bundlePrintRef.current,
         `Paket-Soal-Kunci-${config.subject}-${config.gradeLabel}`,
-        `${docTitle} (Soal & Kunci Jawaban)`
+        `${docTitle} (Soal & Kunci Jawaban)`,
+        documentFont
       );
       flashNotice('File HTML Siap Cetak A4 (Soal + Kunci) diunduh! Buka di browser untuk langsung print.');
       return;
@@ -1695,7 +1949,8 @@ Format jawaban WAJIB HANYA berupa JSON string array tanpa markdown.`;
         exportToPrintHtml(
           printSheetRef.current,
           `Naskah-A4-${config.subject}-${config.gradeLabel}`,
-          docTitle
+          docTitle,
+          documentFont
         );
         flashNotice('File HTML Siap Cetak A4 diunduh! Buka file lalu klik "Cetak Sekarang (A4)".');
       }, 160);
@@ -1705,7 +1960,8 @@ Format jawaban WAJIB HANYA berupa JSON string array tanpa markdown.`;
     exportToPrintHtml(
       target,
       `Naskah-A4-${config.subject}-${config.gradeLabel}`,
-      docTitle
+      docTitle,
+      documentFont
     );
     flashNotice('File HTML Siap Cetak A4 diunduh! Buka file lalu klik "Cetak Sekarang (A4)".');
   };
@@ -1724,56 +1980,24 @@ Format jawaban WAJIB HANYA berupa JSON string array tanpa markdown.`;
     }
   };
 
-  const handlePrintDocument = () => {
+  const openPrintPreview = (scope: PrintPreviewScope) => {
     setBundlePrintMode('none');
-    const printableTabs = ['result', 'naskah', 'kisi', 'kunci'];
-    const shouldSwitchToNaskah =
-      !printableTabs.includes(outputTab) || (outputTab === 'result' && !generatedOutput);
+    setPrintPreviewScope(scope);
+    setShowPrintPreviewModal(true);
+  };
 
-    if (shouldSwitchToNaskah) {
-      setOutputTab('naskah');
-    }
-
-    const totalPagesToPrint = shouldSwitchToNaskah
-      ? naskahPages.length
-      : outputTab === 'naskah'
-      ? naskahPages.length
-      : outputTab === 'kisi'
-      ? kisiPages.length
-      : outputTab === 'kunci'
-      ? kunciPages.length
-      : 1;
-
-    flashNotice(`Menyiapkan dialog cetak (${totalPagesToPrint} lembar A4)...`);
-    requestAnimationFrame(() => {
-      setTimeout(() => {
-        triggerNativePrintWithFallback(() => {
-          setShowPrintFallbackModal({ visible: true, mode: 'active' });
-        });
-      }, 240);
-    });
+  const handlePrintDocument = () => {
+    const scope: PrintPreviewScope =
+      outputTab === 'kisi'
+        ? 'kisi'
+        : outputTab === 'kunci'
+        ? 'kunci'
+        : 'naskah';
+    openPrintPreview(scope);
   };
 
   const handlePrintBundleSoalKunci = () => {
-    setBundlePrintMode('soal-kunci');
-    flashNotice(
-      `Menyiapkan cetak paket lengkap: ${naskahPages.length} Lembar Soal + ${kunciPages.length} Lembar Kunci Jawaban...`
-    );
-
-    const cleanup = () => {
-      setBundlePrintMode('none');
-      window.removeEventListener('afterprint', cleanup);
-    };
-    window.addEventListener('afterprint', cleanup);
-
-    requestAnimationFrame(() => {
-      setTimeout(() => {
-        triggerNativePrintWithFallback(() => {
-          window.removeEventListener('afterprint', cleanup);
-          setShowPrintFallbackModal({ visible: true, mode: 'bundle' });
-        });
-      }, 260);
-    });
+    openPrintPreview('soal-kunci');
   };
 
   const renderPresetIcon = (key: QuickPresetDefinition['iconKey']) => {
@@ -3489,6 +3713,233 @@ Format jawaban WAJIB HANYA berupa JSON string array tanpa markdown.`;
           </div>
         </div>
 
+        {/* Penomoran Otomatis, Acak Urutan & Tambah Soal Manual */}
+        <div className="rounded-2xl border border-indigo-200/80 bg-indigo-50/40 p-3.5 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <div className="text-xs font-black text-indigo-950 flex items-center gap-1.5">
+                <Shuffle className="w-4 h-4 text-indigo-600" />
+                <span>Penomoran Otomatis Berurutan (1–{totalQuestionCount}), Acak &amp; Tambah Soal</span>
+              </div>
+              <p className="text-[11px] text-slate-600 mt-0.5">
+                Nomor soal dijamin selalu berurutan 1 s.d. {totalQuestionCount} pada Naskah, Kisi-Kisi, Kunci Jawaban, Word, PDF &amp; Cetak meskipun diacak atau ditambah manual.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                onClick={handleShuffleQuestions}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-extrabold transition"
+              >
+                <Shuffle className="w-3.5 h-3.5" />
+                <span>Acak Urutan Soal</span>
+              </button>
+              {shuffleSeed > 0 && (
+                <button
+                  type="button"
+                  onClick={handleResetQuestionOrder}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-white hover:bg-slate-100 border border-slate-300 text-slate-800 text-[11px] font-bold transition"
+                >
+                  <RotateCcw className="w-3 h-3" />
+                  <span>Urutkan Standar</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setShowQuestionOrderTools((v) => !v)}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-white hover:bg-indigo-100/70 border border-indigo-200 text-indigo-900 text-[11px] font-extrabold transition"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>
+                  {showQuestionOrderTools
+                    ? 'Tutup Form Tambah Soal'
+                    : `Tambah Soal Manual${customQuestions.length > 0 ? ` (${customQuestions.length})` : ''}`}
+                </span>
+              </button>
+            </div>
+          </div>
+
+          {shuffleSeed > 0 && (
+            <div className="text-[11px] font-bold text-indigo-900 bg-white/80 border border-indigo-200 rounded-xl px-3 py-1.5 flex items-center justify-between gap-2">
+              <span>
+                Mode Acak Aktif (Variasi #{shuffleSeed}) — Penomoran otomatis tetap urut 1 s.d. {totalQuestionCount}.
+              </span>
+            </div>
+          )}
+
+          {showQuestionOrderTools && (
+            <div className="rounded-xl border border-indigo-200 bg-white p-3.5 space-y-3">
+              <div className="text-xs font-black text-slate-900">
+                Tambah Butir Soal Sendiri (Otomatis Masuk Nomor Urut #{totalQuestionCount + 1})
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-4 gap-2.5">
+                <div>
+                  <label className="block text-[10.5px] font-bold text-slate-600 mb-1">
+                    Bentuk Soal
+                  </label>
+                  <select
+                    value={newQType}
+                    onChange={(e) => setNewQType(e.target.value)}
+                    className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 text-xs font-semibold text-slate-800 bg-white"
+                  >
+                    {[
+                      'Pilihan Ganda',
+                      'Isian Singkat',
+                      'Essay / Uraian',
+                      'PG Kompleks',
+                      'Benar / Salah',
+                      'Sebab-Akibat',
+                    ].map((t) => (
+                      <option key={t} value={t}>
+                        {t}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-[10.5px] font-bold text-slate-600 mb-1">
+                    Level Kognitif
+                  </label>
+                  <select
+                    value={newQLevel}
+                    onChange={(e) => setNewQLevel(e.target.value)}
+                    className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 text-xs font-semibold text-slate-800 bg-white"
+                  >
+                    {['C1', 'C2', 'C3', 'C4', 'C5', 'C6'].map((lvl) => (
+                      <option key={lvl} value={lvl}>
+                        {lvl}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-[10.5px] font-bold text-slate-600 mb-1">
+                    Kesulitan
+                  </label>
+                  <select
+                    value={newQDiff}
+                    onChange={(e) => setNewQDiff(e.target.value as 'Mudah' | 'Sedang' | 'Sulit')}
+                    className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 text-xs font-semibold text-slate-800 bg-white"
+                  >
+                    <option value="Mudah">Mudah</option>
+                    <option value="Sedang">Sedang</option>
+                    <option value="Sulit">Sulit</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-[10.5px] font-bold text-slate-600 mb-1">
+                    Bobot Skor
+                  </label>
+                  <input
+                    type="number"
+                    min={1}
+                    max={30}
+                    value={newQWeight}
+                    onChange={(e) => setNewQWeight(parseInt(e.target.value, 10) || 2)}
+                    className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 text-xs font-bold text-slate-800"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-[10.5px] font-bold text-slate-600 mb-1">
+                  Teks Pertanyaan Soal
+                </label>
+                <textarea
+                  rows={2}
+                  value={newQStem}
+                  onChange={(e) => setNewQStem(e.target.value)}
+                  placeholder="Tuliskan pertanyaan soal yang ingin ditambahkan..."
+                  className="w-full px-3 py-2 rounded-lg border border-slate-300 text-xs text-slate-800"
+                />
+              </div>
+
+              {(newQType === 'Pilihan Ganda' ||
+                newQType === 'PG Kompleks' ||
+                newQType === 'Sebab-Akibat') && (
+                <div>
+                  <label className="block text-[10.5px] font-bold text-slate-600 mb-1">
+                    Opsi Jawaban (1 baris per opsi)
+                  </label>
+                  <textarea
+                    rows={3}
+                    value={newQOptions}
+                    onChange={(e) => setNewQOptions(e.target.value)}
+                    className="w-full px-3 py-2 rounded-lg border border-slate-300 text-xs text-slate-800 font-mono"
+                  />
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <div>
+                  <label className="block text-[10.5px] font-bold text-slate-600 mb-1">
+                    Kunci Jawaban
+                  </label>
+                  <input
+                    type="text"
+                    value={newQAnswer}
+                    onChange={(e) => setNewQAnswer(e.target.value)}
+                    placeholder="Misal: B atau penjelasan ringkas"
+                    className="w-full px-3 py-1.5 rounded-lg border border-slate-300 text-xs font-bold text-slate-800"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[10.5px] font-bold text-slate-600 mb-1">
+                    Konsep Inti / Pembahasan Singkat (Opsional)
+                  </label>
+                  <input
+                    type="text"
+                    value={newQExplanation}
+                    onChange={(e) => setNewQExplanation(e.target.value)}
+                    placeholder="Alasan jawaban benar..."
+                    className="w-full px-3 py-1.5 rounded-lg border border-slate-300 text-xs text-slate-800"
+                  />
+                </div>
+              </div>
+
+              <div className="flex justify-end">
+                <button
+                  type="button"
+                  onClick={handleAddCustomQuestion}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold transition"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>Tambahkan ke Daftar Soal</span>
+                </button>
+              </div>
+
+              {customQuestions.length > 0 && (
+                <div className="border-t border-slate-200 pt-2.5 space-y-1.5">
+                  <div className="text-[11px] font-black text-slate-700">
+                    Soal Tambahan Guru ({customQuestions.length} Butir):
+                  </div>
+                  {customQuestions.map((cq, idx) => (
+                    <div
+                      key={cq.id}
+                      className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-slate-50 border border-slate-200 text-xs"
+                    >
+                      <div className="min-w-0">
+                        <span className="font-black text-indigo-700 mr-1.5">
+                          +{idx + 1} ({cq.typeLabel} · {cq.level}):
+                        </span>
+                        <span className="text-slate-700 truncate">{cq.stem}</span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => handleRemoveCustomQuestion(cq.id)}
+                        className="p-1 rounded hover:bg-rose-100 text-rose-600 shrink-0"
+                        title="Hapus soal tambahan"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+
         {/* Proporsi Tingkat Kesulitan (%) */}
         <div className="space-y-2.5">
           <div className="flex items-center justify-between gap-2">
@@ -4013,7 +4464,9 @@ Format jawaban WAJIB HANYA berupa JSON string array tanpa markdown.`;
       {/* SECTION 6: OUTPUT WORKSPACE (HASIL AI, NASKAH A4, KISI-KISI, KUNCI JAWABAN, PROMPT GAMBAR & PROMPT SOAL) */}
       <section
         ref={outputSectionRef}
-        className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden print:border-0 print:shadow-none print:rounded-none print:overflow-visible"
+        className={`bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden print:border-0 print:shadow-none print:rounded-none print:overflow-visible ${
+          showPrintPreviewModal ? 'print:hidden' : ''
+        }`}
       >
         <div className="print:hidden p-3 sm:p-4 bg-slate-100 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2.5">
           <div className="flex flex-wrap items-center gap-1 p-1 bg-slate-200/80 rounded-xl text-xs font-bold">
@@ -4051,6 +4504,14 @@ Format jawaban WAJIB HANYA berupa JSON string array tanpa markdown.`;
             </button>
             <button
               type="button"
+              onClick={() => openPrintPreview(outputTab === 'kisi' ? 'kisi' : outputTab === 'kunci' ? 'kunci' : 'naskah')}
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-amber-50 hover:bg-amber-100 border border-amber-300 text-amber-950 text-xs font-bold transition"
+            >
+              <Eye className="w-3.5 h-3.5" />
+              <span>Pratinjau A4</span>
+            </button>
+            <button
+              type="button"
               onClick={() => handleExportPdf(false)}
               disabled={isExporting}
               className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-800 text-xs font-bold transition disabled:opacity-50"
@@ -4073,6 +4534,23 @@ Format jawaban WAJIB HANYA berupa JSON string array tanpa markdown.`;
             >
               <FileText className="w-3.5 h-3.5" />
               <span>Word</span>
+            </button>
+            <button
+              type="button"
+              onClick={handleCopyFormattedWord}
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-50 hover:bg-slate-200 border border-slate-300 text-slate-800 text-xs font-bold transition"
+            >
+              {copiedWordFormat ? (
+                <>
+                  <Check className="w-3.5 h-3.5 text-emerald-600" />
+                  <span className="text-emerald-700">Tersalin ke Word</span>
+                </>
+              ) : (
+                <>
+                  <Copy className="w-3.5 h-3.5" />
+                  <span>Salin ke Word</span>
+                </>
+              )}
             </button>
             <button
               type="button"
@@ -4125,7 +4603,8 @@ Format jawaban WAJIB HANYA berupa JSON string array tanpa markdown.`;
               {generatedOutput ? (
                 <div
                   ref={resultDocRef}
-                  className="a4-print-page bg-white rounded-2xl p-5 sm:p-7 border border-slate-200 space-y-4 text-slate-800 print:border-0 print:p-0 print:rounded-none"
+                  style={{ '--doc-font-family': fontOption.cssStack, fontFamily: fontOption.cssStack } as React.CSSProperties}
+                  className="a4-print-page bg-white rounded-2xl p-5 sm:p-7 border border-slate-200 space-y-4 text-slate-800 leading-[1.15] print:border-0 print:p-0 print:rounded-none"
                 >
                   {renderKopSoalHeader()}
 
@@ -4430,6 +4909,14 @@ Format jawaban WAJIB HANYA berupa JSON string array tanpa markdown.`;
                   </button>
                   <button
                     type="button"
+                    onClick={() => openPrintPreview('naskah')}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-100 hover:bg-amber-200 border border-amber-300 text-amber-950 text-[11px] font-bold"
+                  >
+                    <Eye className="w-3 h-3" />
+                    <span>Pratinjau Cetak A4</span>
+                  </button>
+                  <button
+                    type="button"
                     onClick={() => handleExportPdf(false)}
                     disabled={isExporting}
                     className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-bold disabled:opacity-50"
@@ -4458,6 +4945,7 @@ Format jawaban WAJIB HANYA berupa JSON string array tanpa markdown.`;
 
               <div
                 ref={printSheetRef}
+                style={{ '--doc-font-family': fontOption.cssStack } as React.CSSProperties}
                 className="space-y-6 bg-slate-100 p-2 sm:p-4 rounded-2xl print:bg-white print:p-0 print:rounded-none print:space-y-0"
               >
                 {naskahPages.map((pageItems, pageIdx) => {
@@ -4484,7 +4972,10 @@ Format jawaban WAJIB HANYA berupa JSON string array tanpa markdown.`;
                     <div
                       key={sheetNumber}
                       id={`naskah-sheet-${sheetNumber}`}
-                      className="a4-print-page a4-print-break bg-white rounded-xl border border-slate-300 shadow-sm p-5 sm:p-7 space-y-4 text-slate-900 print:border-0 print:shadow-none print:p-0"
+                      style={!isIllustratedLks ? { fontFamily: fontOption.cssStack } : undefined}
+                      className={`a4-print-page a4-print-break ${
+                        !isIllustratedLks ? 'a4-formal-doc leading-[1.15]' : ''
+                      } bg-white rounded-xl border border-slate-300 shadow-sm p-5 sm:p-7 space-y-4 text-slate-900 print:border-0 print:shadow-none print:p-0`}
                     >
                       {/* PAGE HEADER */}
                       {isFirstPage ? (
@@ -4596,10 +5087,54 @@ Format jawaban WAJIB HANYA berupa JSON string array tanpa markdown.`;
                         ) : (
                           <>
                             {renderKopSoalHeader()}
-                            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs border border-slate-300 rounded-lg p-2.5 bg-slate-50 font-semibold">
-                              <div>Nama Siswa: _____________________</div>
-                              <div>Kelas / No. Absen: _______________</div>
-                              <div>Tanggal / Nilai: _________ / [ ___ ]</div>
+                            {/* 1. Tabel Identitas Peserta Didik Standar SAS */}
+                            <table className="w-full text-[11pt] border-collapse border border-slate-900 leading-[1.15]">
+                              <tbody>
+                                <tr>
+                                  <td className="border border-slate-900 px-2.5 py-1 font-bold w-[22%] bg-slate-50">
+                                    Nama Peserta Didik
+                                  </td>
+                                  <td className="border border-slate-900 px-2.5 py-1 w-[56%]">
+                                    : ........................................................................
+                                  </td>
+                                  <td
+                                    rowSpan={3}
+                                    className="border border-slate-900 px-2.5 py-1 text-center align-middle w-[22%]"
+                                  >
+                                    <div className="text-[9.5pt] font-bold">NILAI / PARAF</div>
+                                    <div className="h-7" />
+                                  </td>
+                                </tr>
+                                <tr>
+                                  <td className="border border-slate-900 px-2.5 py-1 font-bold bg-slate-50">
+                                    Kelas / No. Absen
+                                  </td>
+                                  <td className="border border-slate-900 px-2.5 py-1">
+                                    : {config.gradeLabel} / ............................................
+                                  </td>
+                                </tr>
+                                <tr>
+                                  <td className="border border-slate-900 px-2.5 py-1 font-bold bg-slate-50">
+                                    Hari / Tanggal
+                                  </td>
+                                  <td className="border border-slate-900 px-2.5 py-1">
+                                    : ........................................................................
+                                  </td>
+                                </tr>
+                              </tbody>
+                            </table>
+
+                            {/* 2. Kotak Petunjuk Pengerjaan */}
+                            <div className="border border-slate-900 bg-slate-50/70 px-3 py-2 text-[10.5pt] leading-[1.15]">
+                              <div className="font-bold uppercase mb-0.5">Petunjuk Pengerjaan:</div>
+                              <ol className="list-decimal pl-5 space-y-0.5">
+                                <li>Berdoalah sebelum mulai mengerjakan soal.</li>
+                                <li>Tulislah identitas diri pada kolom yang tersedia di atas.</li>
+                                <li>
+                                  Periksa dan bacalah soal (No. 1–{totalQuestionCount}) dengan teliti sebelum menjawab.
+                                </li>
+                                <li>Dahulukan soal yang dianggap mudah dan periksa kembali sebelum dikumpulkan.</li>
+                              </ol>
                             </div>
                           </>
                         )
@@ -4665,6 +5200,46 @@ Format jawaban WAJIB HANYA berupa JSON string array tanpa markdown.`;
                         </div>
                       )}
 
+                      {/* Ringkasan Tabel A. Kisi-Kisi Penyusunan Soal pada Lembar 1 (Formal SAS Mode) */}
+                      {isFirstPage && !isIllustratedLks && config.includeKisiKisi && (
+                        <div className="space-y-1.5 leading-[1.15]">
+                          <div className="text-[12pt] font-bold uppercase border-b-2 border-slate-900 pb-0.5 flex items-center justify-between">
+                            <span>A. KISI-KISI PENYUSUNAN SOAL ({totalQuestionCount} BUTIR)</span>
+                            <span className="text-[10pt] font-normal">
+                              {fontOption.shortName} 12pt · A4
+                            </span>
+                          </div>
+                          <div className="overflow-x-auto print:overflow-visible">
+                            <table className="w-full text-[10pt] border-collapse border border-slate-900">
+                              <thead className="bg-slate-100">
+                                <tr>
+                                  <th className="border border-slate-900 px-2 py-1 text-center w-9">No</th>
+                                  <th className="border border-slate-900 px-2 py-1 text-left">Indikator Pencapaian</th>
+                                  <th className="border border-slate-900 px-2 py-1 text-left">Bentuk Soal</th>
+                                  <th className="border border-slate-900 px-2 py-1 text-center w-12">Level</th>
+                                  <th className="border border-slate-900 px-2 py-1 text-center w-16">Kesulitan</th>
+                                  <th className="border border-slate-900 px-2 py-1 text-center w-12">Bobot</th>
+                                </tr>
+                              </thead>
+                              <tbody>
+                                {structuredPreviewQuestions.map((k) => (
+                                  <tr key={k.number}>
+                                    <td className="border border-slate-900 px-2 py-0.5 text-center font-bold">
+                                      {k.number}
+                                    </td>
+                                    <td className="border border-slate-900 px-2 py-0.5">{k.indicator}</td>
+                                    <td className="border border-slate-900 px-2 py-0.5">{k.typeLabel}</td>
+                                    <td className="border border-slate-900 px-2 py-0.5 text-center">{k.level}</td>
+                                    <td className="border border-slate-900 px-2 py-0.5 text-center">{k.difficultyLabel}</td>
+                                    <td className="border border-slate-900 px-2 py-0.5 text-center">{k.scoreWeight}</td>
+                                  </tr>
+                                ))}
+                              </tbody>
+                            </table>
+                          </div>
+                        </div>
+                      )}
+
                       {/* Section Banner Naskah Soal */}
                       {isIllustratedLks ? (
                         <div className="bg-sky-800 text-white px-3.5 py-1.5 rounded-xl flex items-center justify-between text-xs font-black">
@@ -4676,27 +5251,36 @@ Format jawaban WAJIB HANYA berupa JSON string array tanpa markdown.`;
                           </span>
                         </div>
                       ) : (
-                        <div className="text-xs font-black uppercase tracking-wide text-slate-900 border-b border-slate-300 pb-1 flex items-center justify-between">
+                        <div className="text-[12pt] font-bold uppercase tracking-wide text-slate-950 border-b-2 border-slate-900 pb-0.5 flex items-center justify-between leading-[1.15]">
                           <span>
-                            Butir Soal Asesmen (No. {pageItems[0].number}–{pageItems[pageItems.length - 1].number})
+                            {config.includeKisiKisi ? 'B. ' : ''}NASKAH SOAL (NO. {pageItems[0].number}–{pageItems[pageItems.length - 1].number})
                           </span>
-                          <span className="text-[11px] font-bold text-slate-500">
+                          <span className="text-[10.5pt] font-normal text-slate-700">
                             Halaman {sheetNumber} dari {totalSheets}
                           </span>
                         </div>
                       )}
 
                       {/* Questions Container */}
-                      <div className="space-y-4">
-                        {groupedSections.map((sec, secIdx) => (
+                      <div className={isIllustratedLks ? 'space-y-4' : 'space-y-3 leading-[1.15]'}>
+                        {groupedSections.map((sec, secIdx) => {
+                          const globalRoman =
+                            naskahSectionRomanMap.get(sec.typeLabel) ||
+                            romanNumerals[secIdx % romanNumerals.length];
+                          return (
                           <div key={`${sec.typeLabel}-${secIdx}`} className="space-y-2.5">
-                            {isIllustratedLks && (
+                            {isIllustratedLks ? (
                               <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-amber-100 border border-amber-300 text-amber-950 text-xs font-black">
                                 <span>
-                                  {romanNumerals[secIdx % romanNumerals.length]}. {sec.typeLabel} (
+                                  {globalRoman}. {sec.typeLabel} (
                                   {sec.items[0].number}
                                   {sec.items.length > 1 ? ` – ${sec.items[sec.items.length - 1].number}` : ''})
                                 </span>
+                              </div>
+                            ) : (
+                              <div className="text-[12pt] font-bold text-slate-950 pt-1">
+                                {globalRoman}. {sec.typeLabel} (Nomor {sec.items[0].number}
+                                {sec.items.length > 1 ? ` – ${sec.items[sec.items.length - 1].number}` : ''})
                               </div>
                             )}
 
@@ -4747,6 +5331,7 @@ Format jawaban WAJIB HANYA berupa JSON string array tanpa markdown.`;
                                       topic={config.topic}
                                       gradeLabel={config.gradeLabel}
                                       compact
+                                      formalPrint={!isIllustratedLks}
                                       customImageDataUrl={customQuestionImages[q.number]}
                                       onUploadCustomImage={(file) =>
                                         handleUploadQuestionImage(q.number, file)
@@ -4842,7 +5427,8 @@ Format jawaban WAJIB HANYA berupa JSON string array tanpa markdown.`;
                               ))}
                             </div>
                           </div>
-                        ))}
+                          );
+                        })}
                       </div>
 
                       {/* PAGE FOOTER */}
@@ -4883,14 +5469,22 @@ Format jawaban WAJIB HANYA berupa JSON string array tanpa markdown.`;
 
           {/* TAB 3: KISI-KISI SOAL LENGKAP (MULTI-LEMBAR A4) */}
           {outputTab === 'kisi' && (
-            <div ref={kisiSheetRef} className="space-y-6 bg-slate-100 p-2 sm:p-4 rounded-2xl print:bg-white print:p-0 print:rounded-none print:space-y-0">
+            <div
+              ref={kisiSheetRef}
+              style={{ '--doc-font-family': fontOption.cssStack } as React.CSSProperties}
+              className="space-y-6 bg-slate-100 p-2 sm:p-4 rounded-2xl print:bg-white print:p-0 print:rounded-none print:space-y-0"
+            >
               {kisiPages.map((pageRows, pageIdx) => {
                 const sheetNum = pageIdx + 1;
                 const totalKisiSheets = kisiPages.length;
                 return (
                   <div
                     key={sheetNum}
-                    className="a4-print-page a4-print-break bg-white rounded-xl border border-slate-300 shadow-sm p-6 sm:p-8 space-y-4 text-slate-900 print:border-0 print:shadow-none print:p-0"
+                    className={`a4-print-page a4-print-break ${
+                      (config.sheetLayoutMode || 'illustrated-lks') === 'formal-exam'
+                        ? 'a4-formal-doc'
+                        : ''
+                    } bg-white rounded-xl border border-slate-300 shadow-sm p-6 sm:p-8 space-y-4 text-slate-900 print:border-0 print:shadow-none print:p-0`}
                   >
                     {sheetNum === 1 ? (
                       <>
@@ -4965,14 +5559,22 @@ Format jawaban WAJIB HANYA berupa JSON string array tanpa markdown.`;
 
           {/* TAB 4: KUNCI JAWABAN, PEMBAHASAN DETAIL MENYELURUH & RUBRIK KKTP (MULTI-LEMBAR A4) */}
           {outputTab === 'kunci' && (
-            <div ref={kunciSheetRef} className="space-y-6 bg-slate-100 p-2 sm:p-4 rounded-2xl print:bg-white print:p-0 print:rounded-none print:space-y-0">
+            <div
+              ref={kunciSheetRef}
+              style={{ '--doc-font-family': fontOption.cssStack } as React.CSSProperties}
+              className="space-y-6 bg-slate-100 p-2 sm:p-4 rounded-2xl print:bg-white print:p-0 print:rounded-none print:space-y-0"
+            >
               {kunciPages.map((pageItems, pageIdx) => {
                 const sheetNum = pageIdx + 1;
                 const totalKunciSheets = kunciPages.length;
                 return (
                   <div
                     key={sheetNum}
-                    className="a4-print-page a4-print-break bg-white rounded-xl border border-slate-300 shadow-sm p-6 sm:p-8 space-y-4 text-slate-900 print:border-0 print:shadow-none print:p-0"
+                    className={`a4-print-page a4-print-break ${
+                      (config.sheetLayoutMode || 'illustrated-lks') === 'formal-exam'
+                        ? 'a4-formal-doc'
+                        : ''
+                    } bg-white rounded-xl border border-slate-300 shadow-sm p-6 sm:p-8 space-y-4 text-slate-900 print:border-0 print:shadow-none print:p-0`}
                   >
                     {sheetNum === 1 ? (
                       <>
@@ -5335,11 +5937,19 @@ Format jawaban WAJIB HANYA berupa JSON string array tanpa markdown.`;
           )}
         </div>
 
-        {/* BUNDLE PRINT OVERLAY (Cetak Soal + Kunci Jawaban Sekaligus Langsung) */}
+        {/* BUNDLE PRINT OVERLAY (Cetak Soal + Kunci Jawaban Sekaligus Langsung — Format SAS) */}
         {bundlePrintMode === 'soal-kunci' && (
-          <div ref={bundlePrintRef} className="hidden print:block print-bundle-only space-y-0">
+          <div
+            ref={bundlePrintRef}
+            style={{ '--doc-font-family': fontOption.cssStack } as React.CSSProperties}
+            className="hidden print:block print-bundle-only space-y-0"
+          >
             {naskahPages.map((pageItems, pIdx) => (
-              <div key={`b-soal-${pIdx}`} className="a4-print-page a4-print-break space-y-3 text-slate-900">
+              <div
+                key={`b-soal-${pIdx}`}
+                style={{ fontFamily: fontOption.cssStack }}
+                className="a4-print-page a4-print-break a4-formal-doc space-y-3 text-slate-900 leading-[1.15]"
+              >
                 {pIdx === 0 ? (
                   renderKopSoalHeader()
                 ) : (
@@ -5349,17 +5959,48 @@ Format jawaban WAJIB HANYA berupa JSON string array tanpa markdown.`;
                   </div>
                 )}
                 {pIdx === 0 && (
-                  <div className="grid grid-cols-3 gap-2 text-xs border border-slate-300 rounded p-2 font-semibold">
-                    <div>Nama: _____________________</div>
-                    <div>Kelas/Absen: ______________</div>
-                    <div>Tanggal: __________________</div>
-                  </div>
+                  <>
+                    <table className="w-full text-[11pt] border-collapse border border-slate-900">
+                      <tbody>
+                        <tr>
+                          <td className="border border-slate-900 px-2 py-1 font-bold w-[24%] bg-slate-50">
+                            Nama Peserta Didik
+                          </td>
+                          <td className="border border-slate-900 px-2 py-1 w-[54%]">
+                            : ........................................................................
+                          </td>
+                          <td rowSpan={3} className="border border-slate-900 px-2 py-1 text-center w-[22%]">
+                            <div className="text-[9.5pt] font-bold">NILAI / PARAF</div>
+                          </td>
+                        </tr>
+                        <tr>
+                          <td className="border border-slate-900 px-2 py-1 font-bold bg-slate-50">
+                            Kelas / No. Absen
+                          </td>
+                          <td className="border border-slate-900 px-2 py-1">
+                            : {config.gradeLabel} / ............................................
+                          </td>
+                        </tr>
+                        <tr>
+                          <td className="border border-slate-900 px-2 py-1 font-bold bg-slate-50">
+                            Hari / Tanggal
+                          </td>
+                          <td className="border border-slate-900 px-2 py-1">
+                            : ........................................................................
+                          </td>
+                        </tr>
+                      </tbody>
+                    </table>
+                    <div className="border border-slate-900 px-3 py-1.5 text-[10.5pt] bg-slate-50/70">
+                      <b>Petunjuk Pengerjaan:</b> 1) Berdoalah sebelum mengerjakan. 2) Tulis identitas di atas. 3) Periksa kelengkapan nomor soal 1–{totalQuestionCount}. 4) Dahulukan soal yang mudah.
+                    </div>
+                  </>
                 )}
-                <div className="grid grid-cols-2 gap-3">
+                <div className="space-y-2.5">
                   {pageItems.map((q) => (
                     <div key={q.number} className="question-print-card p-2.5 border border-slate-200 rounded-lg space-y-1.5">
                       <div className="text-[10px] font-bold text-slate-500">
-                        Soal #{q.number} · {q.typeLabel} · {q.level}
+                        No. {q.number} · {q.typeLabel} · {q.level}
                       </div>
                       {q.visualRole ? (
                         <ExamVisualRenderer
@@ -5707,6 +6348,50 @@ Format jawaban WAJIB HANYA berupa JSON string array tanpa markdown.`;
           </div>
         </div>
       )}
+
+      {/* A4 PRINT PREVIEW MODAL (Verify A4 layout, selected document font 12pt, page breaks, & attached images before printing) */}
+      <ExamPrintPreviewModal
+        isOpen={showPrintPreviewModal}
+        onClose={() => setShowPrintPreviewModal(false)}
+        initialScope={printPreviewScope}
+        documentFont={documentFont}
+        config={config}
+        curriculumTitle={activeCurriculum.descTitle}
+        stageLabel={stageConfig.label}
+        questions={structuredPreviewQuestions}
+        naskahPages={naskahPages}
+        kisiPages={kisiPages}
+        kunciPages={kunciPages}
+        customQuestionImages={customQuestionImages}
+        totalMaxScore={totalMaxScore}
+        isExporting={isExporting}
+        onExportPdf={async (targetEl, scopeSuffix) => {
+          setIsExporting(true);
+          try {
+            await exportToPdf(
+              targetEl,
+              `${scopeSuffix}-${config.subject}-${config.gradeLabel}`
+            );
+            flashNotice('PDF A4 siap cetak berhasil diunduh!');
+          } finally {
+            setIsExporting(false);
+          }
+        }}
+        onExportWord={handleExportWord}
+        onExportPrintHtml={(targetEl, scopeSuffix) => {
+          const docTitle = `${config.kopSoal.examHeaderTitle || config.assessmentType} — ${config.subject} (${config.gradeLabel})`;
+          exportToPrintHtml(
+            targetEl,
+            `${scopeSuffix}-${config.subject}-${config.gradeLabel}`,
+            docTitle,
+            documentFont
+          );
+          flashNotice('File HTML Siap Cetak A4 berhasil diunduh!');
+        }}
+        onCopyToWord={handleCopyFormattedWord}
+        onUploadQuestionImage={handleUploadQuestionImage}
+        onRemoveQuestionImage={handleRemoveQuestionImage}
+      />
     </div>
   );
 };

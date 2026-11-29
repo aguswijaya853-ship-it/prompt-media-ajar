@@ -16,6 +16,7 @@ interface ExamVisualRendererProps {
   gradeLabel: string;
   compact?: boolean;
   showDownload?: boolean;
+  formalPrint?: boolean;
   customImageDataUrl?: string;
   onUploadCustomImage?: (file: File) => void;
   onRemoveCustomImage?: () => void;
@@ -95,6 +96,7 @@ export const ExamVisualRenderer: React.FC<ExamVisualRendererProps> = ({
   gradeLabel,
   compact = false,
   showDownload = true,
+  formalPrint = false,
   customImageDataUrl,
   onUploadCustomImage,
   onRemoveCustomImage,
@@ -402,6 +404,87 @@ export const ExamVisualRenderer: React.FC<ExamVisualRendererProps> = ({
       </g>
     );
   };
+
+  if (formalPrint) {
+    return (
+      <div className="my-2 rounded-lg border border-slate-300 bg-white p-2 space-y-1.5">
+        {customImageDataUrl ? (
+          <img
+            src={customImageDataUrl}
+            alt={`Gambar Soal ${questionNumber}`}
+            className="max-h-48 w-auto max-w-full object-contain mx-auto block rounded"
+          />
+        ) : (
+          <div
+            className="w-full max-w-[300px] mx-auto aspect-16/9 rounded border overflow-hidden"
+            style={{ borderColor: '#cbd5e1', backgroundColor: styleObj.bgHex }}
+          >
+            <svg ref={svgRef} viewBox="0 0 240 135" className="w-full h-full">
+              <rect width="240" height="135" fill={styleObj.bgHex} />
+              {renderStyleDecorations()}
+              {renderRoleContent()}
+            </svg>
+          </div>
+        )}
+        <div className="text-center text-[10pt] italic text-slate-700">
+          Gambar {questionNumber}. {customImageDataUrl ? `Ilustrasi Soal #${questionNumber}` : `${roleLabel} — ${shortTopic}`}
+        </div>
+        {(showDownload || onUploadCustomImage) && (
+          <div
+            data-html2canvas-ignore="true"
+            className="print:hidden pt-0.5 flex flex-wrap items-center justify-center gap-1.5"
+          >
+            {onUploadCustomImage && (
+              <>
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept="image/*"
+                  onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    if (f) onUploadCustomImage(f);
+                    e.target.value = '';
+                  }}
+                  className="hidden"
+                />
+                <button
+                  type="button"
+                  onClick={() => fileInputRef.current?.click()}
+                  className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[10.5px] font-extrabold transition ${
+                    customImageDataUrl
+                      ? 'bg-sky-50 hover:bg-sky-100 border border-sky-200 text-sky-900'
+                      : 'bg-indigo-600 hover:bg-indigo-700 text-white shadow-2xs'
+                  }`}
+                >
+                  {customImageDataUrl ? (
+                    <>
+                      <Upload className="w-3 h-3" />
+                      <span>Ganti Gambar</span>
+                    </>
+                  ) : (
+                    <>
+                      <ImagePlus className="w-3 h-3" />
+                      <span>Upload Gambar</span>
+                    </>
+                  )}
+                </button>
+              </>
+            )}
+            {customImageDataUrl && onRemoveCustomImage && (
+              <button
+                type="button"
+                onClick={onRemoveCustomImage}
+                className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 border border-rose-200 text-[10.5px] font-bold text-rose-700 transition"
+              >
+                <Trash2 className="w-3 h-3" />
+                <span>Hapus</span>
+              </button>
+            )}
+          </div>
+        )}
+      </div>
+    );
+  }
 
   return (
     <div

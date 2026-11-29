@@ -260,7 +260,7 @@ export const MEDIA_CATEGORIES: MediaCategory[] = [
   },
   {
     id: 'modul',
-    title: 'Modul Ajar & RPPM',
+    title: 'Modul Ajar',
     subtitle: 'Rencana pembelajaran lengkap',
     categoryName: 'Perangkat Ajar',
     iconName: 'BookOpenCheck',

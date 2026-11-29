@@ -163,7 +163,7 @@ export const QUICK_LEARNING_TIPS: Record<string, CategoryQuickTip> = {
 
   modul: {
     categoryId: 'modul',
-    shortLabel: 'Modul Ajar & RPPM',
+    shortLabel: 'Modul Ajar',
     headline: 'Selaraskan Tujuan, Aktivitas Inti, dan Asesmen dalam Satu Benang Merah',
     summary:
       'Modul ajar yang kuat bukan diukur dari tebalnya halaman administrasi, melainkan dari kejelasan langkah fasilitasi yang mudah dieksekusi guru di kelas.',

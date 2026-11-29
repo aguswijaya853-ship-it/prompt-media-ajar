@@ -1,9 +1,44 @@
 @import "tailwindcss";
 
+.a4-formal-doc {
+  font-family: var(--doc-font-family, 'Times New Roman', Times, Georgia, serif);
+  font-size: 12pt;
+  line-height: 1.15;
+  color: #000000;
+}
+
+.a4-formal-doc h1,
+.a4-formal-doc h2,
+.a4-formal-doc h3,
+.a4-formal-doc p,
+.a4-formal-doc td,
+.a4-formal-doc th,
+.a4-formal-doc div,
+.a4-formal-doc span,
+.a4-formal-doc li,
+.a4-formal-doc ol,
+.a4-formal-doc ul {
+  font-family: var(--doc-font-family, 'Times New Roman', Times, Georgia, serif);
+  line-height: 1.15;
+}
+
+.a4-formal-doc table {
+  border-collapse: collapse;
+  width: 100%;
+  font-size: 11pt;
+  line-height: 1.15;
+}
+
+.a4-formal-doc th,
+.a4-formal-doc td {
+  border: 1px solid #0f172a;
+  padding: 4px 7px;
+}
+
 @media print {
   @page {
     size: A4 portrait;
-    margin: 10mm 10mm 12mm 10mm;
+    margin: 20mm 20mm 20mm 20mm;
   }
 
   html,
@@ -12,8 +47,9 @@
   main,
   section {
     background: white !important;
-    color: #0f172a !important;
-    font-size: 10.5pt !important;
+    color: #000000 !important;
+    font-size: 12pt !important;
+    line-height: 1.15 !important;
     height: auto !important;
     min-height: 0 !important;
     overflow: visible !important;
@@ -46,6 +82,7 @@
     border: none !important;
     box-shadow: none !important;
     border-radius: 0 !important;
+    transform: none !important;
   }
 
   .a4-print-page {

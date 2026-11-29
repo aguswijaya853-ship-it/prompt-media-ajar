@@ -6,6 +6,8 @@ import {
   PromptFormData,
   SavedPrompt,
   AppTheme,
+  DocumentFontFamily,
+  getDocumentFontOption,
 } from '../types';
 import {
   generateEducationalPrompt,
@@ -39,7 +41,14 @@ import {
 } from '../data/curriculumData';
 import { APP_THEMES } from '../data/themes';
 import { LkpdWorkbookView } from './LkpdWorkbookView';
-import { exportToWordDoc, exportToImage, exportToPdf } from '../utils/exportUtils';
+import {
+  exportToWordDoc,
+  exportModulAjarToWordDoc,
+  copyModulAjarForWord,
+  exportToImage,
+  exportToPdf,
+  triggerNativePrintWithFallback,
+} from '../utils/exportUtils';
 import {
   X,
   Copy,
@@ -89,6 +98,7 @@ import {
   Wrench,
   Puzzle,
   GitCompare,
+  Upload,
 } from 'lucide-react';
 
 interface PromptModalProps {
@@ -99,8 +109,49 @@ interface PromptModalProps {
   currentTheme?: AppTheme;
   defaultAI?: TargetAI;
   defaultLevel?: EducationLevel;
+  documentFont?: DocumentFontFamily;
   onOpenExamGenerator?: () => void;
 }
+
+const DEEP_LEARNING_8_DIMENSIONS = [
+  'Keimanan dan Ketakwaan terhadap Tuhan YME',
+  'Kewargaan',
+  'Penalaran Kritis',
+  'Kreativitas',
+  'Kolaborasi',
+  'Kemandirian',
+  'Kesehatan',
+  'Komunikasi',
+];
+
+const MODUL_SYSTEM_PROMPT_PRESETS: {
+  id: string;
+  label: string;
+  badge: string;
+  prompt: string;
+}[] = [
+  {
+    id: 'cp046-deep-learning',
+    label: 'Deep Learning Lengkap (Bagian 1, 2, 3 · Siap Salin MS Word)',
+    badge: 'Rekomendasi',
+    prompt:
+      'Kamu adalah Konsultan Kurikulum Nasional Senior, Guru Penggerak, dan Ahli Desain Pembelajaran Mendalam (Deep Learning) Indonesia berlandaskan Capaian Pembelajaran Keputusan Kepala BSKAP No. 046 Tahun 2025. Langsung susun Modul Ajar Pembelajaran Mendalam yang lengkap, rapi, latar putih bersih tanpa gambar berat, dan siap disalin ke Microsoft Word (Times New Roman 12/14/16pt, spasi 1,15, rata kiri-kanan) mengikuti struktur berurutan: BAGIAN 1 — INFORMASI UMUM (a. Identitas Modul, b. Penyusun, c. Satuan Pendidikan, d. Mata Pelajaran, e. Kelas/Fase, f. Alokasi Waktu, g. Kompetensi Awal, h. Profil Pelajar Pancasila, i. Sarana dan Prasarana, j. Target Peserta Didik, k. Model Pembelajaran dalam tabel 2 kolom bergaris tipis rapi); BAGIAN 2 — KOMPONEN INTI (a. Tujuan Pembelajaran dalam kotak >, b. Pemahaman Bermakna dalam kotak >, c. Pertanyaan Pemantik dalam kotak >, d. Kegiatan Pembelajaran: Pembukaan + Ice Breaking, Kegiatan Inti berbasis Pembelajaran Mendalam [Memahami (Berkesadaran/Bermakna), Mengaplikasi (Bermakna/Menggembirakan), Merefleksi (Berkesadaran/Bermakna/Menggembirakan) + sintaks model], Penutup dalam tabel 2 kolom; e. Asesmen: Diagnostik, Formatif + Rubrik Sikap skala 1-4, Sumatif minimal 5 soal + Kunci Jawaban, Penskoran, KKTP, Remedial & Pengayaan); BAGIAN 3 — LAMPIRAN (a. Lembar Kerja Peserta Didik lengkap ruang jawaban & rubrik, b. Bahan Bacaan, c. Glosarium tabel alfabetis A-Z, d. Daftar Pustaka). Gunakan penanda kotak (>) untuk info penting, garis pemisah (---) antar bagian, dan tabel Markdown valid (| ... |).',
+  },
+  {
+    id: 'pbl-pjbl-hots',
+    label: 'Deep Learning Berbasis PBL / PjBL & Asesmen HOTS',
+    badge: 'Proyek & HOTS',
+    prompt:
+      'Kamu adalah Pakar Desain Kurikulum Merdeka & Pembelajaran Mendalam (Deep Learning) berbasis Problem/Project Based Learning (PBL/PjBL) selaras CP 046 BSKAP 2025. Susun Modul Ajar lengkap sesuai struktur resmi: BAGIAN 1 — INFORMASI UMUM (poin a–k lengkap dalam tabel rapi), BAGIAN 2 — KOMPONEN INTI (a. Tujuan Pembelajaran HOTS C4–C6, b. Pemahaman Bermakna, c. Pertanyaan Pemantik dalam kotak >, d. Kegiatan Pembelajaran rinci Pembukaan + Ice Breaking, Inti Deep Learning Memahami/Mengaplikasi/Merefleksi + sintaks PBL/PjBL, Penutup, e. Asesmen Diagnostik, Formatif + Rubrik Sikap, Sumatif HOTS + Kunci Jawaban & Pembahasan), dan BAGIAN 3 — LAMPIRAN (a. LKPD penyelidikan proyek, b. Bahan Bacaan, c. Glosarium alfabetis, d. Daftar Pustaka). Pastikan tabel tipis rapi dan mudah disalin langsung ke Microsoft Word.',
+  },
+  {
+    id: 'ringkas-praktis',
+    label: 'Modul Ajar Praktis 1 Pertemuan (Fokus Inti & LKPD)',
+    badge: 'Efisien 1 Tatap Muka',
+    prompt:
+      'Kamu adalah Praktisi Guru Penggerak Ahli Kurikulum Merdeka & Deep Learning (CP 046 BSKAP 2025). Susun Modul Ajar Pembelajaran Mendalam 1 pertemuan yang padat, aplikatif, namun lengkap mencakup BAGIAN 1 — INFORMASI UMUM (poin a–k), BAGIAN 2 — KOMPONEN INTI (a. Tujuan Pembelajaran, b. Pemahaman Bermakna, c. Pertanyaan Pemantik, d. Kegiatan Pembelajaran Pembukaan + Ice Breaking, Inti Memahami/Mengaplikasi/Merefleksi, Penutup, e. Asesmen Diagnostik, Formatif, Sumatif + Kunci Jawaban), dan BAGIAN 3 — LAMPIRAN (a. LKPD siap cetak, b. Bahan Bacaan ringkas, c. Glosarium alfabetis, d. Daftar Pustaka). Gunakan garis pemisah (---), kotak (>), dan tabel Markdown valid agar rapi disalin ke Microsoft Word.',
+  },
+];
 
 export const PromptModal: React.FC<PromptModalProps> = ({
   category,
@@ -110,6 +161,7 @@ export const PromptModal: React.FC<PromptModalProps> = ({
   currentTheme = 'forest-green',
   defaultAI = 'dola',
   defaultLevel = 'SD_FASE_B',
+  documentFont = 'times-new-roman',
   onOpenExamGenerator,
 }) => {
   const theme = APP_THEMES[currentTheme] || APP_THEMES['forest-green'];
@@ -163,11 +215,11 @@ export const PromptModal: React.FC<PromptModalProps> = ({
   const [aiGeneratedObjectives, setAiGeneratedObjectives] = useState<string[]>([]);
   const [isGeneratingObjectives, setIsGeneratingObjectives] = useState<boolean>(false);
 
-  const [pancasilaDimensions, setPancasilaDimensions] = useState<string[]>([
-    'Bernalar Kritis',
-    'Kreatif',
-    'Bergotong Royong',
-  ]);
+  const [pancasilaDimensions, setPancasilaDimensions] = useState<string[]>(
+    category.id === 'modul'
+      ? ['Penalaran Kritis', 'Kreativitas', 'Kolaborasi']
+      : ['Bernalar Kritis', 'Kreatif', 'Bergotong Royong']
+  );
   const [differentiation, setDifferentiation] = useState<boolean>(true);
   const [additionalNotes, setAdditionalNotes] = useState<string>('');
 
@@ -200,11 +252,25 @@ export const PromptModal: React.FC<PromptModalProps> = ({
   const [quizIncludeAnswerKey, setQuizIncludeAnswerKey] = useState<boolean>(true);
   const [quizSearchQuery, setQuizSearchQuery] = useState<string>('');
 
-  // Modul Ajar specific configurations (Detailed Components Checklist & Custom Time Allocation)
+  // Modul Ajar (Deep Learning & CP 046 BSKAP 2025) specific configurations
   const [selectedModulComponents, setSelectedModulComponents] = useState<string[]>(
     MODUL_DETAILED_COMPONENTS
   );
   const [customTimeAllocation, setCustomTimeAllocation] = useState<string>('');
+  const [modulSchoolName, setModulSchoolName] = useState<string>('');
+  const [modulAuthorName, setModulAuthorName] = useState<string>('');
+  const [modulSchoolLogo, setModulSchoolLogo] = useState<string>('');
+  const [modulSemester, setModulSemester] = useState<string>('Ganjil');
+  const [modulAcademicYear, setModulAcademicYear] = useState<string>('2026/2027');
+  const [modulSubTopic, setModulSubTopic] = useState<string>('');
+  const [modulRefTemplate, setModulRefTemplate] = useState<string>('');
+  const [modulSystemPresetId, setModulSystemPresetId] = useState<string>(
+    MODUL_SYSTEM_PROMPT_PRESETS[0].id
+  );
+  const [modulSystemPrompt, setModulSystemPrompt] = useState<string>(
+    MODUL_SYSTEM_PROMPT_PRESETS[0].prompt
+  );
+  const modulLogoInputRef = useRef<HTMLInputElement>(null);
 
   // Search filter per quickQuestion field (helpful when browsing 26–36 options)
   const [fieldSearchMap, setFieldSearchMap] = useState<Record<string, string>>({});
@@ -726,6 +792,12 @@ Format jawaban WAJIB HANYA berupa JSON string array tanpa markdown, contoh persi
       includeExercises: selectedExercises,
       illustrationStyle,
       modulComponentsList: isModul ? selectedModulComponents : undefined,
+      schoolName: isModul ? modulSchoolName : undefined,
+      authorName: isModul ? modulAuthorName : undefined,
+      semester: isModul ? modulSemester : undefined,
+      academicYear: isModul ? modulAcademicYear : undefined,
+      modulTopic: isModul ? modulSubTopic : undefined,
+      modulReferenceTemplate: isModul ? modulRefTemplate : undefined,
       visualScope: isInfografis ? visualScope : undefined,
       customVisualTypeName: isInfografis ? customVisualTypeName : undefined,
       generalPosterCategory: isInfografis ? activeGeneralPosterCategory.label : undefined,
@@ -764,6 +836,12 @@ Format jawaban WAJIB HANYA berupa JSON string array tanpa markdown, contoh persi
     selectedExercises,
     illustrationStyle,
     selectedModulComponents,
+    modulSchoolName,
+    modulAuthorName,
+    modulSemester,
+    modulAcademicYear,
+    modulSubTopic,
+    modulRefTemplate,
     promptVariantMode,
     isModul,
     isInfografis,
@@ -819,10 +897,73 @@ Format jawaban WAJIB HANYA berupa JSON string array tanpa markdown, contoh persi
     setShowDownloadMenu(false);
   };
 
+  const modulExportMeta = useMemo(
+    () => ({
+      topic: modulSubTopic.trim() || effectiveDisplayTopic,
+      subject,
+      gradeClass,
+      phaseLabel: PHASE_CLASS_MAPPINGS[educationLevel]?.phaseName || educationLevel,
+      semester: modulSemester,
+      academicYear: modulAcademicYear,
+      authorName: modulAuthorName.trim() || 'Guru Mata Pelajaran',
+      schoolName: modulSchoolName.trim() || 'Satuan Pendidikan / Sekolah',
+      schoolLogoDataUrl: modulSchoolLogo || undefined,
+    }),
+    [
+      modulSubTopic,
+      effectiveDisplayTopic,
+      subject,
+      gradeClass,
+      educationLevel,
+      modulSemester,
+      modulAcademicYear,
+      modulAuthorName,
+      modulSchoolName,
+      modulSchoolLogo,
+    ]
+  );
+
+  const handleModulLogoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (!file.type.startsWith('image/')) {
+      showNotice('Pilih file gambar logo sekolah (PNG/JPG/WebP).');
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        setModulSchoolLogo(reader.result);
+        showNotice('Logo sekolah berhasil dipasang di Halaman Depan Modul Ajar!');
+      }
+    };
+    reader.readAsDataURL(file);
+    e.target.value = '';
+  };
+
+  const handleCopyModulForWord = async () => {
+    const content = testResult || generatedPrompt;
+    const ok = await copyModulAjarForWord(content, modulExportMeta);
+    if (ok) {
+      showNotice('Modul Ajar rapi (Halaman Depan, Tabel, Times New Roman 12/14/16pt) disalin! Langsung Ctrl+V ke Microsoft Word.');
+    } else {
+      showNotice('Gagal menyalin otomatis. Gunakan tombol Unduh Word (.doc).');
+    }
+  };
+
   const handleDownloadWordResult = () => {
     try {
       setExportingType('word');
       const content = testResult || generatedPrompt;
+      if (isModul) {
+        exportModulAjarToWordDoc(
+          `Modul-Ajar-Deep-Learning-${modulExportMeta.topic}-${gradeClass}`,
+          content,
+          modulExportMeta
+        );
+        showNotice('Dokumen Word (.doc · A4 Margin 2,5/2/3/2 cm · Times New Roman) diunduh!');
+        return;
+      }
       const prefix = isKuis ? 'Kuis & Evaluasi' : isLkpd ? 'LKPD' : category.title;
       const docTitle = isKuis
         ? quizTitle || `${prefix} - ${effectiveDisplayTopic}`
@@ -837,6 +978,8 @@ Format jawaban WAJIB HANYA berupa JSON string array tanpa markdown, contoh persi
           gradeClass,
           categoryTitle: category.title,
           targetAI: selectedTestAI,
+          fontFamily: documentFont,
+          skipStudentIdentity: false,
         }
       );
     } catch (e) {
@@ -944,8 +1087,16 @@ Format jawaban WAJIB HANYA berupa JSON string array tanpa markdown, contoh persi
 
   const togglePancasila = (dim: string) => {
     if (pancasilaDimensions.includes(dim)) {
+      if (isModul && pancasilaDimensions.length <= 1) {
+        showNotice('Minimal pilih 1 Dimensi Profil Lulusan.');
+        return;
+      }
       setPancasilaDimensions(pancasilaDimensions.filter((d) => d !== dim));
     } else {
+      if (isModul && pancasilaDimensions.length >= 3) {
+        showNotice('Modul Ajar Deep Learning membatasi maksimal 3 Dimensi Profil Lulusan agar asesmen sikap tetap fokus.');
+        return;
+      }
       setPancasilaDimensions([...pancasilaDimensions, dim]);
     }
   };
@@ -984,6 +1135,12 @@ Format jawaban WAJIB HANYA berupa JSON string array tanpa markdown, contoh persi
     } else if (modelTarget === 'invideo') {
       specificInstruction =
         'Kamu adalah InVideo / Video AI Producer, rancang produksi video pembelajaran siap putar berdurasi 1-3 menit lengkap dengan timeline detik demi detik (00:00-03:00), visual motion prompt per adegan, naskah voiceover Bahasa Indonesia, subtitle teks layar, dan kuis penutup.';
+    }
+
+    if (isModul && modulSystemPrompt.trim()) {
+      const aiModelName =
+        AI_MODELS_LIST.find((m) => m.id === modelTarget)?.name || modelTarget.toUpperCase();
+      specificInstruction = `${modulSystemPrompt.trim()}\n\n[GAYA MODEL AI TERPILIH: ${aiModelName}]`;
     }
 
     const isPlayableHtmlGameTest = isGame && promptVariantMode !== 'blueprint';
@@ -1099,6 +1256,104 @@ Format jawaban WAJIB HANYA berupa JSON string array tanpa markdown, contoh persi
 
       setTestResult((prev) => {
         if (prev && prev.length > 50) return prev;
+        if (isModul) {
+          const safeTopic = modulExportMeta.topic;
+          const safeAuthor = modulExportMeta.authorName;
+          const safeSchool = modulExportMeta.schoolName;
+          const safePhase = modulExportMeta.phaseLabel;
+          const safeTime = customTimeAllocation.trim() || customAnswers.meetingCount || '2 x 35 Menit';
+          const safeAudience = customAnswers.studentProfile || 'Peserta didik reguler';
+          return `# MODUL AJAR PEMBELAJARAN MENDALAM (DEEP LEARNING)
+
+> **Catatan Sistem**: Simulasi struktur lengkap Modul Ajar ditampilkan otomatis agar Anda langsung dapat menyalin ke MS Word atau mengunduh file Word (.doc) / PDF. Klik **"Buat Ulang Hasil"** saat kuota API aktif kembali untuk memperkaya detail otomatis.
+
+---
+
+## BAGIAN 1 — INFORMASI UMUM
+
+| Komponen | Keterangan |
+| :--- | :--- |
+| **a. Identitas Modul** | Modul Ajar Pembelajaran Mendalam (${subject} — ${safeTopic}) |
+| **b. Penyusun** | ${safeAuthor} |
+| **c. Satuan Pendidikan** | ${safeSchool} |
+| **d. Mata Pelajaran** | ${subject} |
+| **e. Kelas/Fase** | ${gradeClass} / ${safePhase}, ${modulSemester}, Tahun Ajaran ${modulAcademicYear} |
+| **f. Alokasi Waktu** | ${safeTime} |
+
+### g. Kompetensi Awal
+Peserta didik telah memiliki pengetahuan dasar dan pengalaman kontekstual sehari-hari yang berkaitan dengan konsep awal **${safeTopic}** sebelum mengikuti pembelajaran mendalam.
+
+### h. Profil Pelajar Pancasila
+- **Beriman, Bertakwa kepada Tuhan YME, dan Berakhlak Mulia**: Mensyukuri keteraturan konsep dalam kehidupan nyata.
+- **Bernalar Kritis**: Menganalisis fenomena kontekstual pada topik **${safeTopic}** berdasarkan bukti pengamatan.
+- **Gotong Royong**: Berkolaborasi aktif menyelesaikan tantangan kelompok pada LKPD.
+- **Kreatif**: Merancang produk atau solusi bermakna dari pemahaman konsep yang dibangun.
+
+### i. Sarana dan Prasarana
+- **Media & Alat**: LCD Proyektor, papan tulis, kartu stimulus konsep, alat peraga/bahan praktik sederhana.
+- **Sumber Belajar**: Buku Panduan Guru & Siswa Kurikulum Merdeka ${subject} ${gradeClass}, LKPD Pembelajaran Mendalam.
+
+### j. Target Peserta Didik
+${safeAudience} dengan penyesuaian diferensiasi konten, proses, dan produk sesuai kesiapan belajar.
+
+### k. Model Pembelajaran
+**Pembelajaran Mendalam (Deep Learning)** dengan kerangka pengalaman belajar *Memahami — Mengaplikasi — Merefleksi* (berkesadaran, bermakna, dan menggembirakan) dipadukan dengan *Problem-Based Learning / Discovery Learning* (${modelTarget}).
+
+---
+
+## BAGIAN 2 — KOMPONEN INTI
+
+### a. Tujuan Pembelajaran
+1. Melalui pengamatan stimulus kontekstual dan diskusi terbimbing, peserta didik mampu **memahami** konsep inti **${safeTopic}** secara akurat dan runtut.
+2. Melalui penyelidikan kelompok, peserta didik mampu **mengaplikasikan** pemahaman **${safeTopic}** untuk memecahkan permasalahan nyata di lingkungan sekitar.
+3. Melalui refleksi terbimbing, peserta didik mampu **merefleksikan** makna dan manfaat penerapan **${safeTopic}** dalam kehidupan sehari-hari.
+
+### b. Pemahaman Bermakna
+> Pemahaman mendalam terhadap **${safeTopic}** membantu peserta didik melihat hubungan langsung antara konsep pelajaran **${subject}** dan pengambilan keputusan bijak dalam kehidupan nyata.
+
+### c. Pertanyaan Pemantik
+1. Mengapa pemahaman tentang **${safeTopic}** penting untuk membantu kita menyelesaikan masalah di sekitar rumah atau sekolah?
+2. Apa yang akan terjadi apabila prinsip utama **${safeTopic}** tidak diterapkan secara tepat dalam situasi sehari-hari?
+
+### d. Kegiatan Pembelajaran (Pembukaan — Kegiatan Inti — Penutup)
+
+| Tahapan & Prinsip | Aktivitas Pembelajaran Mendalam | Alokasi |
+| :--- | :--- | :--- |
+| **Pembukaan** *(Berkesadaran & Menggembirakan)* | Salam, doa bersama, cek kehadiran, apersepsi mengaitkan pengalaman nyata siswa dengan **${safeTopic}**, penyampaian tujuan pembelajaran, dan **Ice Breaking 2 menit** (Tepuk Fokus & Tebak Kata Cepat). | 15 Menit |
+| **Kegiatan Inti — 1. Memahami** *(Bermakna)* | Guru menyajikan fenomena/masalah otentik tentang **${safeTopic}**. Siswa mengamati, bertanya, dan mengeksplorasi konsep kunci secara berpasangan menggunakan bahan bacaan pemantik. | 25 Menit |
+| **Kegiatan Inti — 2. Mengaplikasi** *(Bermakna & Kolaboratif)* | Siswa berkelompok menyelesaikan tantangan nyata pada LKPD, berdiskusi merancang solusi/karya, serta mempresentasikan hasil temuan dan saling memberi umpan balik konstruktif. | 30 Menit |
+| **Kegiatan Inti — 3. Merefleksi** *(Berkesadaran)* | Siswa menuliskan kesimpulan konsep dengan bahasa sendiri, menjawab pertanyaan refleksi metakognitif (*Apa yang sudah kupahami? Apa yang masih membingungkan?*), dan menerima penguatan dari guru. | 10 Menit |
+| **Penutup** *(Menggembirakan)* | Penarikan simpulan bersama, umpan balik apresiatif, asesmen singkat (exit ticket), penyampaian agenda pertemuan berikutnya, dan doa penutup. | 10 Menit |
+
+### e. Asesmen (Diagnostik — Formatif — Sumatif)
+
+| Jenis Asesmen | Teknik & Instrumen | Fokus Penilaian |
+| :--- | :--- | :--- |
+| **1. Asesmen Diagnostik** | Tanya jawab awal / kuis cepat 3 soal lisan | Mengukur kesiapan belajar dan prakonsepsi awal tentang **${safeTopic}** |
+| **2. Asesmen Formatif** | Observasi diskusi, ceklis kolaborasi, & penilaian proses LKPD | Pemahaman proses, bernalar kritis, komunikasi, dan gotong royong |
+| **3. Asesmen Sumatif** | Tes tertulis singkat / penugasan produk kontekstual + Rubrik KKTP | Ketercapaian Tujuan Pembelajaran pada akhir lingkup materi |
+
+---
+
+## BAGIAN 3 — LAMPIRAN
+
+### a. Lembar Kerja Peserta Didik (LKPD)
+- **Judul Aktivitas**: Eksplorasi Kontekstual "${safeTopic}"
+- **Petunjuk**: Bacalah skenario masalah bersama kelompokmu, lakukan pengamatan terstruktur, tuliskan analisis pada kolom jawaban, lalu sajikan simpulan kelompok di depan kelas.
+- **Tugas Utama**: (1) Identifikasi fakta kunci dari stimulus; (2) Hubungkan konsep dengan solusi nyata di lingkungan sekitar; (3) Tuliskan kesimpulan refleksi kelompok.
+
+### b. Bahan Bacaan Guru dan Peserta Didik
+Ringkasan konsep esensial **${safeTopic}** pada mata pelajaran **${subject} (${gradeClass})** yang menghubungkan teori dasar dengan fenomena keseharian serta miskonsepsi yang perlu diluruskan guru.
+
+### c. Glosarium
+- **Pembelajaran Mendalam (Deep Learning)**: Pendekatan belajar yang menekankan pemahaman konsep secara utuh, aplikasi bermakna, dan refleksi sadar.
+- **Pemahaman Bermakna**: Intisari konsep jangka panjang yang dapat ditransfer siswa ke situasi nyata.
+- **Pertanyaan Pemantik**: Pertanyaan terbuka untuk memicu rasa ingin tahu dan berpikir tingkat tinggi.
+
+### d. Daftar Pustaka
+1. Kementerian Pendidikan, Kebudayaan, Riset, dan Teknologi. *Buku Panduan Guru dan Peserta Didik ${subject} ${gradeClass} Kurikulum Merdeka*. Jakarta: Kemendikbudristek.
+2. Badan Standar, Kurikulum, dan Asesmen Pendidikan (BSKAP). *Panduan Pembelajaran dan Asesmen Pendidikan Anak Usia Dini, Pendidikan Dasar, dan Menengah*.`;
+        }
         return `**[SIMULASI RESPON AI - MEDIA AJAR KURIKULUM MERDEKA]**\n\n### Media Ajar: ${category.title}\n- **Mata Pelajaran**: ${subject}\n- **Topik / Materi**: ${topic || category.defaultTopic}\n- **Jenjang & Kelas**: ${gradeClass} (${educationLevel})\n- **Model AI Terpilih**: ${AI_MODELS_LIST.find((m) => m.id === modelTarget)?.name || 'AI'}\n\n### Tujuan Pembelajaran Konkret\n1. Siswa mampu memahami dan mengidentifikasi konsep esensial materi "${topic || category.defaultTopic}" melalui aktivitas visual terpadu.\n2. Siswa menunjukkan Profil Pelajar Pancasila (Bernalar Kritis & Gotong Royong) dalam diskusi terbimbing.\n\n### Langkah Pelaksanaan di Kelas\n1. **Apersepsi**: Guru menampilkan gambar stimulus kontekstual dan mengajukan pertanyaan pemantik.\n2. **Eksplorasi Mandiri**: Siswa mengerjakan lembar aktivitas bergambar berpasangan.\n3. **Refleksi & Asesmen**: Diskusi kelas dan penguatan konsep dari guru.`;
       });
     } finally {
@@ -1178,25 +1433,27 @@ Format jawaban WAJIB HANYA berupa JSON string array tanpa markdown, contoh persi
               <span>Hasil Prompt ({generatedPrompt.length} char)</span>
             </button>
 
-            {/* Dedicated Workbook A4 Tab */}
-            <button
-              onClick={() => setActiveTab('workbook')}
-              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg transition whitespace-nowrap shrink-0 ${
-                activeTab === 'workbook'
-                  ? 'bg-slate-900 text-white shadow-xs font-extrabold'
-                  : 'hover:text-slate-900'
-              }`}
-            >
-              <FileSpreadsheet className="w-3.5 h-3.5" />
-              <span>
-                Workbook A4
-                {isLkpd
-                  ? ` (${lkpdPageCount} Hal · ${lkpdQuestionCount} Soal)`
-                  : isKuis
-                  ? ` & Kunci (${lkpdQuestionCount} Soal)`
-                  : ''}
-              </span>
-            </button>
+            {/* Dedicated Workbook A4 Tab (non-Modul) */}
+            {!isModul && (
+              <button
+                onClick={() => setActiveTab('workbook')}
+                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg transition whitespace-nowrap shrink-0 ${
+                  activeTab === 'workbook'
+                    ? 'bg-slate-900 text-white shadow-xs font-extrabold'
+                    : 'hover:text-slate-900'
+                }`}
+              >
+                <FileSpreadsheet className="w-3.5 h-3.5" />
+                <span>
+                  Workbook A4
+                  {isLkpd
+                    ? ` (${lkpdPageCount} Hal · ${lkpdQuestionCount} Soal)`
+                    : isKuis
+                    ? ` & Kunci (${lkpdQuestionCount} Soal)`
+                    : ''}
+                </span>
+              </button>
+            )}
 
             {/* Uji Langsung AI Tab */}
             <button
@@ -1217,7 +1474,7 @@ Format jawaban WAJIB HANYA berupa JSON string array tanpa markdown, contoh persi
               style={{ backgroundColor: activeTab === 'test' ? theme.primaryHex : undefined }}
             >
               <Sparkles className="w-3.5 h-3.5" />
-              <span>Uji Langsung AI</span>
+              <span>{isModul ? 'Buat & Unduh Modul (Word/PDF)' : 'Uji Langsung AI'}</span>
             </button>
           </div>
 
@@ -2958,6 +3215,249 @@ Format jawaban WAJIB HANYA berupa JSON string array tanpa markdown, contoh persi
                     </div>
                   )}
 
+                  {/* Dedicated Deep Learning Metadata, System Prompt Preset & Direct AI CTA for Modul Ajar */}
+                  {isModul && (
+                    <div className="bg-purple-50/80 border border-purple-200 rounded-2xl p-3.5 sm:p-4 space-y-3.5">
+                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                        <div>
+                          <div className="text-xs font-extrabold text-purple-950 flex items-center gap-1.5">
+                            <Sparkles className="w-4 h-4 text-purple-600 shrink-0" />
+                            <span>
+                              Modul Ajar Pembelajaran Mendalam · Siap Salin MS Word &amp; PDF A4
+                            </span>
+                          </div>
+                          <p className="text-[11px] text-slate-600 mt-0.5 leading-relaxed">
+                            Format A4 Potret · Margin 2,5 / 2 / 3 / 2 cm · <strong>Times New Roman 12/14/16 pt</strong> · Spasi 1,15 · Rata kiri-kanan · <strong>Halaman Depan (Logo)</strong> + <strong>Bagian 1 Informasi Umum (a–k)</strong> + <strong>Bagian 2 Komponen Inti (a–e)</strong> + <strong>Bagian 3 Lampiran (a–d)</strong>.
+                          </p>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setActiveTab('test');
+                              if (!isTesting) {
+                                runLiveTestWithGemini(selectedTestAI);
+                              }
+                            }}
+                            className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl bg-purple-700 hover:bg-purple-800 text-white text-xs font-extrabold shadow-xs transition whitespace-nowrap"
+                          >
+                            <Wand2 className="w-3.5 h-3.5" />
+                            <span>Buat Langsung dengan AI →</span>
+                          </button>
+                          {testResult && (
+                            <>
+                              <button
+                                type="button"
+                                onClick={handleCopyModulForWord}
+                                className="inline-flex items-center gap-1 px-3 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-extrabold transition"
+                              >
+                                <Copy className="w-3.5 h-3.5" />
+                                <span>Salin ke MS Word</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={handleDownloadWordResult}
+                                disabled={exportingType !== null}
+                                className="inline-flex items-center gap-1 px-3 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-extrabold transition"
+                              >
+                                <Download className="w-3.5 h-3.5" />
+                                <span>Word (.doc)</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setActiveTab('test');
+                                  setTimeout(() => {
+                                    handleDownloadPdfResult();
+                                  }, 150);
+                                }}
+                                disabled={exportingType !== null}
+                                className="inline-flex items-center gap-1 px-3 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-extrabold transition"
+                              >
+                                <Download className="w-3.5 h-3.5" />
+                                <span>PDF A4</span>
+                              </button>
+                            </>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                        <div>
+                          <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                            Nama Penyusun / Guru:
+                          </label>
+                          <input
+                            type="text"
+                            value={modulAuthorName}
+                            onChange={(e) => setModulAuthorName(e.target.value)}
+                            placeholder="Contoh: Muhammad Agus Wijaya, S.Pd."
+                            className="w-full bg-white border border-purple-200 rounded-xl px-3 py-1.5 text-xs font-semibold text-slate-800 focus:outline-hidden"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                            Satuan Pendidikan / Sekolah:
+                          </label>
+                          <input
+                            type="text"
+                            value={modulSchoolName}
+                            onChange={(e) => setModulSchoolName(e.target.value)}
+                            placeholder="Contoh: SDN 1 Harapan Jaya"
+                            className="w-full bg-white border border-purple-200 rounded-xl px-3 py-1.5 text-xs font-semibold text-slate-800 focus:outline-hidden"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                            Logo Sekolah (Halaman Depan):
+                          </label>
+                          <div className="flex items-center gap-1.5">
+                            <input
+                              ref={modulLogoInputRef}
+                              type="file"
+                              accept="image/*"
+                              onChange={handleModulLogoUpload}
+                              className="hidden"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => modulLogoInputRef.current?.click()}
+                              className="flex-1 inline-flex items-center justify-center gap-1.5 bg-white hover:bg-purple-100/70 border border-purple-200 rounded-xl px-3 py-1.5 text-xs font-bold text-purple-900 transition"
+                            >
+                              <Upload className="w-3.5 h-3.5 text-purple-700" />
+                              <span>{modulSchoolLogo ? 'Ganti Logo' : 'Unggah Logo'}</span>
+                            </button>
+                            {modulSchoolLogo && (
+                              <>
+                                <img
+                                  src={modulSchoolLogo}
+                                  alt="Logo Sekolah"
+                                  className="w-7 h-7 rounded-lg object-contain border border-purple-200 bg-white p-0.5 shrink-0"
+                                />
+                                <button
+                                  type="button"
+                                  onClick={() => setModulSchoolLogo('')}
+                                  className="px-2 py-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 text-[11px] font-bold border border-rose-200"
+                                >
+                                  Hapus
+                                </button>
+                              </>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                        <div>
+                          <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                            Semester:
+                          </label>
+                          <select
+                            value={modulSemester}
+                            onChange={(e) => setModulSemester(e.target.value)}
+                            className="w-full bg-white border border-purple-200 rounded-xl px-3 py-1.5 text-xs font-semibold text-slate-800 focus:outline-hidden"
+                          >
+                            <option value="Ganjil">Semester 1 (Ganjil)</option>
+                            <option value="Genap">Semester 2 (Genap)</option>
+                          </select>
+                        </div>
+                        <div>
+                          <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                            Tahun Ajaran:
+                          </label>
+                          <input
+                            type="text"
+                            value={modulAcademicYear}
+                            onChange={(e) => setModulAcademicYear(e.target.value)}
+                            placeholder="2026/2027"
+                            className="w-full bg-white border border-purple-200 rounded-xl px-3 py-1.5 text-xs font-semibold text-slate-800 focus:outline-hidden"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                            Materi / Topik Spesifik:
+                          </label>
+                          <input
+                            type="text"
+                            value={modulSubTopic}
+                            onChange={(e) => setModulSubTopic(e.target.value)}
+                            placeholder={effectiveDisplayTopic}
+                            className="w-full bg-white border border-purple-200 rounded-xl px-3 py-1.5 text-xs font-semibold text-slate-800 focus:outline-hidden"
+                          />
+                        </div>
+                      </div>
+
+                      <div>
+                        <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                          Referensi Template / Konteks Khusus Sekolah (Opsional):
+                        </label>
+                        <input
+                          type="text"
+                          value={modulRefTemplate}
+                          onChange={(e) => setModulRefTemplate(e.target.value)}
+                          placeholder="Contoh: Integrasikan praktikum lingkungan sekitar sekolah, budaya lokal, atau format tabel RPP sekolah..."
+                          className="w-full bg-white border border-purple-200 rounded-xl px-3 py-1.5 text-xs font-medium text-slate-800 focus:outline-hidden"
+                        />
+                      </div>
+
+                      {/* System Prompt Preset Selector & Editor */}
+                      <div className="bg-white rounded-xl border border-purple-200 p-3 space-y-2">
+                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1.5">
+                          <label className="text-[11px] font-extrabold text-purple-950 flex items-center gap-1.5">
+                            <Cpu className="w-3.5 h-3.5 text-purple-600" />
+                            <span>Preset Prompt Sistem (System Prompt Deep Learning — Dapat Diedit):</span>
+                          </label>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const found =
+                                MODUL_SYSTEM_PROMPT_PRESETS.find(
+                                  (p) => p.id === modulSystemPresetId
+                                ) || MODUL_SYSTEM_PROMPT_PRESETS[0];
+                              setModulSystemPrompt(found.prompt);
+                              showNotice('Prompt Sistem dikembalikan ke preset standar kurikulum.');
+                            }}
+                            className="inline-flex items-center gap-1 text-[11px] font-bold text-purple-700 hover:underline self-start sm:self-auto"
+                          >
+                            <RefreshCw className="w-3 h-3" />
+                            <span>Reset Preset</span>
+                          </button>
+                        </div>
+
+                        <div className="flex flex-wrap gap-1.5">
+                          {MODUL_SYSTEM_PROMPT_PRESETS.map((preset) => {
+                            const active = modulSystemPresetId === preset.id;
+                            return (
+                              <button
+                                key={preset.id}
+                                type="button"
+                                onClick={() => {
+                                  setModulSystemPresetId(preset.id);
+                                  setModulSystemPrompt(preset.prompt);
+                                }}
+                                className={`px-2.5 py-1.5 rounded-xl border text-[11px] font-bold transition text-left ${
+                                  active
+                                    ? 'bg-purple-700 text-white border-purple-700 shadow-2xs'
+                                    : 'bg-purple-50/60 hover:bg-purple-100 text-purple-950 border-purple-200'
+                                }`}
+                              >
+                                {active ? '✓ ' : ''}
+                                {preset.label}
+                              </button>
+                            );
+                          })}
+                        </div>
+
+                        <textarea
+                          rows={3}
+                          value={modulSystemPrompt}
+                          onChange={(e) => setModulSystemPrompt(e.target.value)}
+                          className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-[11px] font-mono text-slate-800 leading-relaxed focus:outline-hidden"
+                        />
+                      </div>
+                    </div>
+                  )}
+
                   {/* Dynamic Category Questions */}
                   <div className="space-y-4">
                     {category.quickQuestions.map((q) => {
@@ -3388,11 +3888,20 @@ Format jawaban WAJIB HANYA berupa JSON string array tanpa markdown, contoh persi
                   </div>
 
                   <div>
-                    <label className="block text-xs font-bold text-slate-700 mb-2">
-                      Pilih Dimensi Profil Pelajar Pancasila:
-                    </label>
+                    <div className="flex items-center justify-between gap-2 mb-2">
+                      <label className="block text-xs font-bold text-slate-700">
+                        {isModul
+                          ? `Pilih Dimensi Profil Lulusan (Maks. 3 Pilihan — Terpilih ${Math.min(pancasilaDimensions.length, 3)}/3):`
+                          : 'Pilih Dimensi Profil Pelajar Pancasila:'}
+                      </label>
+                      {isModul && (
+                        <span className="text-[10.5px] font-bold text-purple-700">
+                          8 Dimensi Lulusan
+                        </span>
+                      )}
+                    </div>
                     <div className="flex flex-wrap gap-1.5">
-                      {PANCASILA_DIMENSIONS.map((dim) => {
+                      {(isModul ? DEEP_LEARNING_8_DIMENSIONS : PANCASILA_DIMENSIONS).map((dim) => {
                         const active = pancasilaDimensions.includes(dim);
                         return (
                           <button
@@ -3443,6 +3952,44 @@ Format jawaban WAJIB HANYA berupa JSON string array tanpa markdown, contoh persi
                       className="w-full bg-white border border-slate-300 rounded-xl p-3 text-xs focus:outline-hidden"
                     />
                   </div>
+                </div>
+              )}
+
+              {/* Prominent Direct AI Generation Banner at Bottom of Modul Ajar Form */}
+              {isModul && (
+                <div className="bg-gradient-to-r from-purple-700 via-indigo-700 to-purple-800 rounded-2xl p-4 sm:p-5 text-white shadow-md flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="space-y-1">
+                    <div className="text-sm font-black flex items-center gap-2">
+                      <Sparkles className="w-4 h-4 text-amber-300 shrink-0" />
+                      <span>Lihat Hasil Modul Ajar Pembelajaran Mendalam Sekarang</span>
+                    </div>
+                    <p className="text-xs text-purple-100 leading-relaxed">
+                      Langsung susun dokumen lengkap (Halaman Depan + Bagian 1, 2, 3) dengan AI berformat A4 Times New Roman siap salin ke MS Word, unduh .doc, atau PDF.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActiveTab('test');
+                      if (!isTesting) {
+                        runLiveTestWithGemini(selectedTestAI);
+                      }
+                    }}
+                    disabled={isTesting}
+                    className="inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-black text-xs sm:text-sm shadow-sm transition active:scale-95 shrink-0 disabled:opacity-60"
+                  >
+                    {isTesting ? (
+                      <>
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                        <span>Menyusun Modul...</span>
+                      </>
+                    ) : (
+                      <>
+                        <Wand2 className="w-4 h-4" />
+                        <span>Buat Langsung dengan AI</span>
+                      </>
+                    )}
+                  </button>
                 </div>
               )}
             </div>
@@ -3818,6 +4365,32 @@ Format jawaban WAJIB HANYA berupa JSON string array tanpa markdown, contoh persi
                         </>
                       )}
 
+                      {isModul && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={handleCopyModulForWord}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold transition active:scale-95 shadow-xs"
+                          >
+                            <Copy className="w-3.5 h-3.5" />
+                            <span>Salin Rapi ke MS Word</span>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() =>
+                              triggerNativePrintWithFallback(() => {
+                                showNotice('Cetak langsung diblokir browser. Gunakan Unduh PDF A4 atau Word (.doc).');
+                              })
+                            }
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-900 text-white text-xs font-bold transition active:scale-95"
+                          >
+                            <Printer className="w-3.5 h-3.5" />
+                            <span>Cetak</span>
+                          </button>
+                        </>
+                      )}
+
                       <button
                         onClick={handleDownloadWordResult}
                         disabled={exportingType !== null}
@@ -3865,7 +4438,7 @@ Format jawaban WAJIB HANYA berupa JSON string array tanpa markdown, contoh persi
                         className="text-xs text-slate-700 hover:text-slate-900 font-bold flex items-center gap-1 bg-slate-100 hover:bg-slate-200 px-3 py-1.5 rounded-xl transition"
                       >
                         <Copy className="w-3.5 h-3.5" />
-                        <span className="hidden sm:inline">Salin Hasil</span>
+                        <span className="hidden sm:inline">Salin Teks</span>
                       </button>
 
                       <button
@@ -3918,43 +4491,324 @@ Format jawaban WAJIB HANYA berupa JSON string array tanpa markdown, contoh persi
                     <div
                       ref={aiResultRef}
                       id="ai-test-result-container"
-                      className="bg-white rounded-2xl p-6 sm:p-8 border border-slate-200 shadow-sm space-y-4 text-slate-800 leading-relaxed text-sm"
+                      className={`bg-white rounded-2xl border border-slate-300 shadow-sm text-black ${
+                        isModul
+                          ? 'a4-print-page p-6 sm:px-[30mm] sm:pt-[25mm] sm:pb-[20mm] space-y-4 leading-[1.15] text-[12pt]'
+                          : 'p-6 sm:p-8 space-y-4 text-slate-800 leading-[1.15] text-sm'
+                      }`}
+                      style={
+                        isModul
+                          ? { fontFamily: "'Times New Roman', Times, Georgia, serif" }
+                          : undefined
+                      }
                     >
-                      <div className="border-b-2 border-emerald-600 pb-3">
-                        <div className="flex items-center gap-2 text-[11px] font-bold text-emerald-700 mb-1">
-                          <span>Lembar Media Ajar · Kurikulum Merdeka</span>
-                          <span aria-hidden="true">·</span>
-                          <span>AI: {selectedTestAI.toUpperCase()}</span>
-                        </div>
-                        <h2 className="text-xl font-black text-slate-900 tracking-tight">
-                          {effectiveDisplayTopic}
-                        </h2>
-                        <p className="text-xs text-slate-600 mt-0.5 font-medium">
-                          {isInfografis && visualScope === 'umum' ? (
-                            <>
-                              Kategori Poster:{' '}
-                              <span className="font-bold text-emerald-700">
-                                {activeGeneralPosterCategory.label}
-                              </span>{' '}
-                              · Sasaran Audiens:{' '}
-                              <span className="font-bold text-slate-800">
-                                {generalPosterAudience}
-                              </span>
-                            </>
-                          ) : (
-                            <>
-                              Mata Pelajaran:{' '}
-                              <span className="font-bold text-emerald-700">{subject}</span> · Jenjang
-                              &amp; Kelas:{' '}
-                              <span className="font-bold text-slate-800">{gradeClass}</span> (
-                              {educationLevel})
-                            </>
-                          )}
-                        </p>
-                      </div>
+                      {isModul ? (
+                        /* HALAMAN DEPAN MODUL AJAR PEMBELAJARAN MENDALAM */
+                        <div className="text-center border-b-2 border-dashed border-slate-300 pb-8 mb-6 space-y-5 a4-print-break">
+                          <div className="flex justify-center">
+                            {modulSchoolLogo ? (
+                              <img
+                                src={modulSchoolLogo}
+                                alt="Logo Sekolah"
+                                className="w-20 h-20 object-contain"
+                              />
+                            ) : (
+                              <div className="w-20 h-20 rounded-full border-2 border-slate-500 flex items-center justify-center text-[10pt] font-bold text-slate-600 uppercase leading-tight px-2">
+                                Logo Sekolah
+                              </div>
+                            )}
+                          </div>
+                          <div>
+                            <h1 className="text-[16pt] font-bold uppercase tracking-wide text-black">
+                              MODUL AJAR PEMBELAJARAN MENDALAM
+                            </h1>
+                            <p className="text-[11.5pt] italic text-slate-700 mt-1">
+                              Berlandaskan Capaian Pembelajaran Keputusan Kepala BSKAP No. 046 Tahun 2025
+                            </p>
+                          </div>
 
-                      <div className="whitespace-pre-wrap font-sans text-xs sm:text-[13.5px] text-slate-800 space-y-3 pt-2 leading-relaxed">
-                        {testResult}
+                          <div className="border border-slate-600 bg-slate-50/70 p-4 max-w-xl mx-auto text-left space-y-2.5">
+                            <div className="text-[14pt] font-bold text-center uppercase text-black border-b border-slate-300 pb-2">
+                              {modulExportMeta.topic}
+                            </div>
+                            <table className="w-full text-[12pt] border-collapse">
+                              <tbody>
+                                <tr>
+                                  <td className="py-1 font-bold w-36 align-top">Mata Pelajaran</td>
+                                  <td className="py-1">: {modulExportMeta.subject}</td>
+                                </tr>
+                                <tr>
+                                  <td className="py-1 font-bold align-top">Jenjang / Kelas</td>
+                                  <td className="py-1">: {modulExportMeta.gradeClass}</td>
+                                </tr>
+                                <tr>
+                                  <td className="py-1 font-bold align-top">Fase</td>
+                                  <td className="py-1">: {modulExportMeta.phaseLabel}</td>
+                                </tr>
+                                <tr>
+                                  <td className="py-1 font-bold align-top">Semester</td>
+                                  <td className="py-1">: {modulExportMeta.semester}</td>
+                                </tr>
+                              </tbody>
+                            </table>
+                          </div>
+
+                          <div className="pt-6 text-[12pt] space-y-1 text-black">
+                            <div>
+                              <strong>Penyusun:</strong> {modulExportMeta.authorName}
+                            </div>
+                            <div className="text-[14pt] font-bold uppercase pt-1">
+                              {modulExportMeta.schoolName}
+                            </div>
+                            <div className="font-bold">
+                              Tahun Ajaran {modulExportMeta.academicYear}
+                            </div>
+                          </div>
+                        </div>
+                      ) : (
+                        <div className="border-b-2 border-emerald-600 pb-3">
+                          <div className="flex items-center gap-2 text-[11px] font-bold text-emerald-700 mb-1">
+                            <span>Lembar Media Ajar · Kurikulum Merdeka</span>
+                            <span aria-hidden="true">·</span>
+                            <span>AI: {selectedTestAI.toUpperCase()}</span>
+                          </div>
+                          <h2 className="text-xl font-black text-slate-900 tracking-tight">
+                            {effectiveDisplayTopic}
+                          </h2>
+                          <p className="text-xs text-slate-600 mt-0.5 font-medium">
+                            {isInfografis && visualScope === 'umum' ? (
+                              <>
+                                Kategori Poster:{' '}
+                                <span className="font-bold text-emerald-700">
+                                  {activeGeneralPosterCategory.label}
+                                </span>{' '}
+                                · Sasaran Audiens:{' '}
+                                <span className="font-bold text-slate-800">
+                                  {generalPosterAudience}
+                                </span>
+                              </>
+                            ) : (
+                              <>
+                                Mata Pelajaran:{' '}
+                                <span className="font-bold text-emerald-700">{subject}</span> · Jenjang
+                                &amp; Kelas:{' '}
+                                <span className="font-bold text-slate-800">{gradeClass}</span> (
+                                {educationLevel})
+                              </>
+                            )}
+                          </p>
+                        </div>
+                      )}
+
+                      <div
+                        className={
+                          isModul
+                            ? 'space-y-3 text-[12pt] leading-[1.15] text-black text-justify'
+                            : 'space-y-2.5 text-xs sm:text-[13.5px] leading-relaxed text-slate-800 pt-1'
+                        }
+                      >
+                        {(() => {
+                          const lines = testResult.split('\n');
+                          const nodes: React.ReactNode[] = [];
+                          let idx = 0;
+
+                          const renderInline = (text: string) => {
+                            const parts = text.split(/(\*\*[^*]+\*\*|`[^`]+`|\*[^*]+\*)/g);
+                            return parts.map((part, pIdx) => {
+                              if (part.startsWith('**') && part.endsWith('**')) {
+                                return (
+                                  <strong key={pIdx} className="font-extrabold text-slate-950">
+                                    {part.slice(2, -2)}
+                                  </strong>
+                                );
+                              }
+                              if (part.startsWith('`') && part.endsWith('`')) {
+                                return (
+                                  <code
+                                    key={pIdx}
+                                    className="px-1.5 py-0.5 rounded bg-slate-100 text-indigo-800 text-[11px] font-mono"
+                                  >
+                                    {part.slice(1, -1)}
+                                  </code>
+                                );
+                              }
+                              if (part.startsWith('*') && part.endsWith('*') && part.length > 2) {
+                                return (
+                                  <em key={pIdx} className="italic text-slate-700">
+                                    {part.slice(1, -1)}
+                                  </em>
+                                );
+                              }
+                              return <React.Fragment key={pIdx}>{part}</React.Fragment>;
+                            });
+                          };
+
+                          while (idx < lines.length) {
+                            const line = lines[idx].trim();
+                            if (!line) {
+                              idx++;
+                              continue;
+                            }
+                            if (line === '---' || line === '***') {
+                              nodes.push(<hr key={idx} className="border-slate-200 my-3" />);
+                              idx++;
+                              continue;
+                            }
+
+                            if (
+                              line.startsWith('|') &&
+                              idx + 1 < lines.length &&
+                              lines[idx + 1].trim().startsWith('|')
+                            ) {
+                              const tableLines: string[] = [];
+                              while (idx < lines.length && lines[idx].trim().startsWith('|')) {
+                                tableLines.push(lines[idx].trim());
+                                idx++;
+                              }
+                              const parseRow = (r: string) =>
+                                r
+                                  .replace(/^\|/, '')
+                                  .replace(/\|$/, '')
+                                  .split('|')
+                                  .map((c) => c.trim());
+                              const headerCells = parseRow(tableLines[0]);
+                              const bodyRows = tableLines.slice(2).map(parseRow);
+                              nodes.push(
+                                <div key={`tbl-${idx}`} className="overflow-x-auto my-2">
+                                  <table
+                                    className={
+                                      isModul
+                                        ? 'w-full text-[11.5pt] leading-[1.15] border-collapse border border-slate-600 text-black'
+                                        : 'w-full text-[11.5px] border-collapse border border-slate-400'
+                                    }
+                                  >
+                                    <thead className={isModul ? 'bg-slate-100 text-black' : 'bg-slate-100 text-slate-900'}>
+                                      <tr>
+                                        {headerCells.map((hc, cIdx) => (
+                                          <th
+                                            key={cIdx}
+                                            className={
+                                              isModul
+                                                ? 'border border-slate-600 px-2.5 py-1.5 text-left font-bold'
+                                                : 'border border-slate-400 px-2.5 py-1.5 text-left font-bold'
+                                            }
+                                          >
+                                            {renderInline(hc)}
+                                          </th>
+                                        ))}
+                                      </tr>
+                                    </thead>
+                                    <tbody>
+                                      {bodyRows.map((row, rIdx) => (
+                                        <tr
+                                          key={rIdx}
+                                          className={rIdx % 2 === 1 ? 'bg-slate-50/70' : 'bg-white'}
+                                        >
+                                          {row.map((cell, cIdx) => (
+                                            <td
+                                              key={cIdx}
+                                              className={
+                                                isModul
+                                                  ? 'border border-slate-600 px-2.5 py-1.5 align-top text-left'
+                                                  : 'border border-slate-400 px-2.5 py-1.5 align-top'
+                                              }
+                                            >
+                                              {renderInline(cell)}
+                                            </td>
+                                          ))}
+                                        </tr>
+                                      ))}
+                                    </tbody>
+                                  </table>
+                                </div>
+                              );
+                              continue;
+                            }
+
+                            if (line.startsWith('# ')) {
+                              nodes.push(
+                                <h1
+                                  key={idx}
+                                  className={
+                                    isModul
+                                      ? 'text-[16pt] font-bold uppercase text-center text-black border-b-2 border-slate-800 pb-2 pt-2'
+                                      : 'text-base sm:text-lg font-black text-slate-950 border-b-2 border-purple-200 pb-1.5 pt-1'
+                                  }
+                                >
+                                  {renderInline(line.slice(2))}
+                                </h1>
+                              );
+                            } else if (line.startsWith('## ')) {
+                              nodes.push(
+                                <h2
+                                  key={idx}
+                                  className={
+                                    isModul
+                                      ? 'text-[14pt] font-bold uppercase text-black border-b border-slate-700 pb-1 mt-5'
+                                      : 'text-sm sm:text-base font-black text-purple-950 bg-purple-50/80 border-l-4 border-purple-600 px-3 py-1.5 rounded-r-lg mt-3'
+                                  }
+                                >
+                                  {renderInline(line.slice(3))}
+                                </h2>
+                              );
+                            } else if (line.startsWith('### ')) {
+                              nodes.push(
+                                <h3
+                                  key={idx}
+                                  className={
+                                    isModul
+                                      ? 'text-[12pt] font-bold text-black bg-slate-50 border-l-[3px] border-slate-800 px-2.5 py-1 mt-3'
+                                      : 'text-xs sm:text-sm font-black text-slate-900 border-b border-slate-200 pb-1 mt-2.5'
+                                  }
+                                >
+                                  {renderInline(line.slice(4))}
+                                </h3>
+                              );
+                            } else if (line.startsWith('>')) {
+                              nodes.push(
+                                <div
+                                  key={idx}
+                                  className={
+                                    isModul
+                                      ? 'border border-slate-400 border-l-4 border-l-slate-800 bg-slate-50 px-3.5 py-2.5 text-[12pt] leading-[1.15] text-black text-justify my-2'
+                                      : 'border-l-4 border-amber-400 bg-amber-50/70 px-3 py-2 rounded-r-lg text-xs text-slate-800'
+                                  }
+                                >
+                                  {renderInline(line.replace(/^>\s*/, ''))}
+                                </div>
+                              );
+                            } else if (/^[-*]\s+/.test(line)) {
+                              nodes.push(
+                                <div
+                                  key={idx}
+                                  className={
+                                    isModul
+                                      ? 'pl-4 flex items-start gap-2 text-[12pt] leading-[1.15] text-justify'
+                                      : 'pl-3 flex items-start gap-2 text-xs sm:text-[13px]'
+                                  }
+                                >
+                                  <span className={isModul ? 'text-black font-bold' : 'text-purple-700 font-black mt-0.5'}>•</span>
+                                  <div className="flex-1">{renderInline(line.replace(/^[-*]\s+/, ''))}</div>
+                                </div>
+                              );
+                            } else {
+                              nodes.push(
+                                <p
+                                  key={idx}
+                                  className={
+                                    isModul
+                                      ? 'text-[12pt] leading-[1.15] text-black text-justify'
+                                      : 'text-xs sm:text-[13.5px] leading-relaxed text-slate-800'
+                                  }
+                                >
+                                  {renderInline(line)}
+                                </p>
+                              );
+                            }
+                            idx++;
+                          }
+                          return nodes;
+                        })()}
                       </div>
                     </div>
                   )}
@@ -4081,7 +4935,28 @@ Format jawaban WAJIB HANYA berupa JSON string array tanpa markdown, contoh persi
             </button>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            {isModul && (
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveTab('test');
+                  if (!isTesting) {
+                    runLiveTestWithGemini(selectedTestAI);
+                  }
+                }}
+                disabled={isTesting}
+                className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-purple-700 hover:bg-purple-800 text-white text-xs sm:text-sm font-extrabold shadow-sm transition active:scale-95 disabled:opacity-60"
+              >
+                {isTesting ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <Wand2 className="w-4 h-4" />
+                )}
+                <span>{isTesting ? 'Menyusun Modul...' : 'Buat Langsung dengan AI'}</span>
+              </button>
+            )}
+
             <button
               onClick={handleCopy}
               className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs sm:text-sm font-bold shadow-sm transition active:scale-95"

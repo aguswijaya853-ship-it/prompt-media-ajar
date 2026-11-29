@@ -1,5 +1,6 @@
 import html2canvas from 'html2canvas';
 import { jsPDF } from 'jspdf';
+import { DocumentFontFamily, getDocumentFontOption } from '../types';
 
 export interface ExportKopMetadata {
   enabled?: boolean;
@@ -22,30 +23,79 @@ export interface ExportMetadata {
   gradeClass: string;
   categoryTitle?: string;
   targetAI?: string;
+  fontFamily?: DocumentFontFamily;
+  skipStudentIdentity?: boolean;
   kopSoal?: ExportKopMetadata;
   customQuestionImages?: Record<number, string>;
 }
 
+function escapeHtml(text: string): string {
+  return String(text || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+
+const WORD_PAGE_BREAK = `<br clear="all" style="page-break-before: always; mso-break-type: page;" />`;
+
 /**
- * Converts markdown-like text to structured HTML for Microsoft Word export
+ * Converts markdown-like text to structured HTML for Microsoft Word export (configurable font 12pt, line spacing 1.15, A4 standard)
  */
-function markdownToWordHtml(markdown: string): string {
+function markdownToWordHtml(
+  markdown: string,
+  fontCss = "'Times New Roman', Times, Georgia, serif"
+): string {
   const lines = markdown.split('\n');
   let html = '';
   let inTable = false;
   let inList = false;
+  let seenMainHeading = false;
 
   for (let i = 0; i < lines.length; i++) {
-    let line = lines[i].trim();
+    const line = lines[i].trim();
+
+    if (
+      line === '---PAGEBREAK---' ||
+      line === '<!-- PAGE_BREAK -->' ||
+      line === '***PAGEBREAK***'
+    ) {
+      if (inTable) {
+        html += '</table>';
+        inTable = false;
+      }
+      if (inList) {
+        html += '</ul>';
+        inList = false;
+      }
+      html += WORD_PAGE_BREAK;
+      continue;
+    }
+
+    // Horizontal rule -> clean thin separator (unless immediately before heading)
+    if (line === '---' || line === '***') {
+      if (inTable) {
+        html += '</table>';
+        inTable = false;
+      }
+      if (inList) {
+        html += '</ul>';
+        inList = false;
+      }
+      html += '<hr style="border: none; border-top: 1px solid #94a3b8; margin: 10pt 0;" />';
+      continue;
+    }
 
     // Table detection
     if (line.startsWith('|') && line.endsWith('|')) {
+      if (inList) {
+        html += '</ul>';
+        inList = false;
+      }
       if (!inTable) {
-        html += '<table border="1" cellpadding="6" cellspacing="0" style="border-collapse: collapse; width: 100%; margin: 15px 0; border: 1px solid #059669;">';
+        html += `<table border="1" cellpadding="6" cellspacing="0" style="border-collapse: collapse; width: 100%; margin: 10pt 0; border: 1pt solid #000000; font-family: ${fontCss}; font-size: 11pt;">`;
         inTable = true;
       }
 
-      // Check if it's separator row (e.g. | :--- | :--- |)
       if (line.match(/^\|[\s\-:]+\|/)) {
         continue;
       }
@@ -55,11 +105,14 @@ function markdownToWordHtml(markdown: string): string {
       const isHeader = i > 0 && lines[i + 1] && lines[i + 1].trim().match(/^\|[\s\-:]+\|/);
 
       cells.forEach((c) => {
-        const text = c.trim().replace(/\*\*(.*?)\*\*/g, '<b>$1</b>');
+        const text = c
+          .trim()
+          .replace(/\*\*(.*?)\*\*/g, '<b>$1</b>')
+          .replace(/<br\s*\/?>/gi, '<br/>');
         if (isHeader) {
-          html += `<th style="background-color: #d1fae5; color: #065f46; font-weight: bold; text-align: left; padding: 8px;">${text}</th>`;
+          html += `<th style="background-color: #f1f5f9; color: #000000; font-weight: bold; text-align: left; padding: 6pt 8pt; border: 1pt solid #000000;">${text}</th>`;
         } else {
-          html += `<td style="padding: 6px 8px; border: 1px solid #cbd5e1;">${text}</td>`;
+          html += `<td style="padding: 5pt 8pt; border: 1pt solid #000000; vertical-align: top;">${text}</td>`;
         }
       });
       html += '</tr>';
@@ -72,11 +125,11 @@ function markdownToWordHtml(markdown: string): string {
     // List item
     if (line.match(/^[-*]\s+/)) {
       if (!inList) {
-        html += '<ul style="margin: 8px 0; padding-left: 20px;">';
+        html += `<ul style="margin: 6pt 0; padding-left: 18pt; font-family: ${fontCss}; font-size: 12pt;">`;
         inList = true;
       }
       const itemText = line.replace(/^[-*]\s+/, '').replace(/\*\*(.*?)\*\*/g, '<b>$1</b>');
-      html += `<li style="margin-bottom: 4px; line-height: 1.5;">${itemText}</li>`;
+      html += `<li style="margin-bottom: 3pt; line-height: 1.15;">${itemText}</li>`;
       continue;
     } else if (inList) {
       html += '</ul>';
@@ -84,25 +137,37 @@ function markdownToWordHtml(markdown: string): string {
     }
 
     if (!line) {
-      html += '<br/>';
+      html += '<div style="height: 3pt;"></div>';
       continue;
     }
 
     // Headings
     if (line.startsWith('# ')) {
-      html += `<h1 style="color: #065f46; font-size: 20pt; margin-top: 18px; margin-bottom: 8px; border-bottom: 2px solid #059669; padding-bottom: 4px;">${line.substring(2)}</h1>`;
+      html += `<h1 style="font-family: ${fontCss}; color: #000000; font-size: 14pt; font-weight: bold; text-transform: uppercase; text-align: center; margin: 8pt 0 6pt 0; border-bottom: 1.5pt solid #000000; padding-bottom: 4pt; line-height: 1.15;">${line.substring(2)}</h1>`;
     } else if (line.startsWith('## ')) {
-      html += `<h2 style="color: #047857; font-size: 15pt; margin-top: 14px; margin-bottom: 6px;">${line.substring(3)}</h2>`;
+      const headingTitle = line.substring(3);
+      const needsPageBreak =
+        seenMainHeading &&
+        /(kunci jawaban|prompt hasil jadi|daftar prompt)/i.test(headingTitle);
+      if (needsPageBreak) {
+        html += WORD_PAGE_BREAK;
+      }
+      seenMainHeading = true;
+      html += `<h2 style="font-family: ${fontCss}; color: #000000; font-size: 12.5pt; font-weight: bold; margin: 10pt 0 5pt 0; border-bottom: 1pt solid #0f172a; padding-bottom: 2pt; line-height: 1.15;">${headingTitle}</h2>`;
     } else if (line.startsWith('### ')) {
-      html += `<h3 style="color: #0f766e; font-size: 12.5pt; margin-top: 10px; margin-bottom: 4px; background-color: #f0fdf4; padding: 4px 8px; border-left: 4px solid #10b981;">${line.substring(4)}</h3>`;
+      html += `<h3 style="font-family: ${fontCss}; color: #000000; font-size: 12pt; font-weight: bold; margin: 8pt 0 4pt 0; background-color: #f8fafc; padding: 3pt 6pt; border-left: 3pt solid #0f172a; line-height: 1.15;">${line.substring(4)}</h3>`;
+    } else if (line.startsWith('>')) {
+      const quoteText = line
+        .replace(/^>\s*/, '')
+        .replace(/\*\*(.*?)\*\*/g, '<b>$1</b>');
+      html += `<div style="margin: 3pt 0; padding: 3pt 8pt; border-left: 2pt solid #475569; font-style: italic; font-size: 11pt; line-height: 1.15;">${quoteText}</div>`;
     } else {
-      // Formatted paragraph
       const formatted = line
         .replace(/\*\*(.*?)\*\*/g, '<b>$1</b>')
         .replace(/\*(.*?)\*/g, '<i>$1</i>')
-        .replace(/`([^`]+)`/g, '<code style="background-color: #f1f5f9; padding: 2px 4px; border-radius: 4px;">$1</code>');
+        .replace(/`([^`]+)`/g, '<span style="font-family: \'Courier New\', monospace; font-size: 10.5pt; background-color: #f1f5f9; padding: 1pt 3pt;">$1</span>');
 
-      html += `<p style="margin: 6px 0; line-height: 1.6; font-size: 11pt; color: #1e293b;">${formatted}</p>`;
+      html += `<p style="margin: 3pt 0; line-height: 1.15; font-size: 12pt; font-family: ${fontCss}; color: #000000; text-align: justify;">${formatted}</p>`;
     }
   }
 
@@ -112,201 +177,187 @@ function markdownToWordHtml(markdown: string): string {
   return html;
 }
 
+function buildKopWordHeaderHtml(
+  metadata: ExportMetadata,
+  fontCss = "'Times New Roman', Times, Georgia, serif"
+): string {
+  if (metadata.kopSoal?.enabled) {
+    return `<table style="width: 100%; border-collapse: collapse; border-bottom: 3px double #000000; margin-bottom: 10pt; padding-bottom: 6pt;">
+      <tr>
+        ${
+          metadata.kopSoal.logoDataUrl
+            ? `<td style="width: 68pt; text-align: center; vertical-align: middle; border: none;"><img src="${metadata.kopSoal.logoDataUrl}" width="60" height="60" style="object-fit: contain;" /></td>`
+            : ''
+        }
+        <td style="text-align: center; vertical-align: middle; padding: 2pt 6pt; border: none; font-family: ${fontCss};">
+          ${metadata.kopSoal.institutionLine1 ? `<div style="font-size: 10pt; font-weight: bold; text-transform: uppercase;">${escapeHtml(metadata.kopSoal.institutionLine1)}</div>` : ''}
+          ${metadata.kopSoal.institutionLine2 ? `<div style="font-size: 11pt; font-weight: bold; text-transform: uppercase;">${escapeHtml(metadata.kopSoal.institutionLine2)}</div>` : ''}
+          <div style="font-size: 14pt; font-weight: bold; text-transform: uppercase; margin: 2pt 0;">${escapeHtml(metadata.kopSoal.schoolName || metadata.categoryTitle || 'SATUAN PENDIDIKAN')}</div>
+          ${metadata.kopSoal.schoolAddress ? `<div style="font-size: 9.5pt; font-style: italic;">${escapeHtml(metadata.kopSoal.schoolAddress)}</div>` : ''}
+        </td>
+        ${
+          metadata.kopSoal.secondaryLogoDataUrl
+            ? `<td style="width: 68pt; text-align: center; vertical-align: middle; border: none;"><img src="${metadata.kopSoal.secondaryLogoDataUrl}" width="60" height="60" style="object-fit: contain;" /></td>`
+            : ''
+        }
+      </tr>
+    </table>
+    <div style="text-align: center; margin-bottom: 10pt; font-family: ${fontCss};">
+      <div style="font-size: 12pt; font-weight: bold; text-transform: uppercase;">${escapeHtml(metadata.kopSoal.examHeaderTitle || metadata.title)}</div>
+      <div style="font-size: 11pt;">Mata Pelajaran: <b>${escapeHtml(metadata.subject)}</b> &nbsp;|&nbsp; Kelas: <b>${escapeHtml(metadata.gradeClass)}</b> &nbsp;|&nbsp; Tahun Ajaran: <b>${escapeHtml(metadata.kopSoal.academicYear || '2026/2027')}</b> &nbsp;|&nbsp; Waktu: <b>${escapeHtml(metadata.kopSoal.durationText || '90 Menit')}</b></div>
+    </div>`;
+  }
+
+  return `<div style="text-align: center; border-bottom: 3px double #000000; padding-bottom: 8pt; margin-bottom: 10pt; font-family: ${fontCss};">
+    <div style="font-size: 13pt; font-weight: bold; text-transform: uppercase;">${escapeHtml(metadata.title || metadata.topic)}</div>
+    <div style="font-size: 11pt; margin-top: 2pt;">Mata Pelajaran: <b>${escapeHtml(metadata.subject)}</b> &nbsp;|&nbsp; Jenjang/Kelas: <b>${escapeHtml(metadata.gradeClass)}</b></div>
+  </div>`;
+}
+
+function buildStudentIdentityWordTableHtml(
+  metadata: ExportMetadata,
+  fontCss = "'Times New Roman', Times, Georgia, serif"
+): string {
+  return `<table style="width: 100%; border-collapse: collapse; margin-bottom: 8pt; font-family: ${fontCss}; font-size: 11.5pt; line-height: 1.15; border: 1pt solid #000000;">
+    <tr>
+      <td style="width: 24%; padding: 4pt 7pt; border: 1pt solid #000000; font-weight: bold;">Nama Peserta Didik</td>
+      <td style="width: 48%; padding: 4pt 7pt; border: 1pt solid #000000;">: ..................................................</td>
+      <td rowspan="3" style="width: 28%; padding: 4pt 7pt; border: 1pt solid #000000; text-align: center; vertical-align: middle;">
+        <div style="font-size: 10pt; font-weight: bold;">NILAI / PARAF</div>
+        <div style="font-size: 15pt; font-weight: bold; margin-top: 6pt;">______ / 100</div>
+      </td>
+    </tr>
+    <tr>
+      <td style="padding: 4pt 7pt; border: 1pt solid #000000; font-weight: bold;">Kelas / No. Absen</td>
+      <td style="padding: 4pt 7pt; border: 1pt solid #000000;">: ${escapeHtml(metadata.gradeClass)} / .....................</td>
+    </tr>
+    <tr>
+      <td style="padding: 4pt 7pt; border: 1pt solid #000000; font-weight: bold;">Hari / Tanggal</td>
+      <td style="padding: 4pt 7pt; border: 1pt solid #000000;">: ..................................................</td>
+    </tr>
+  </table>`;
+}
+
+function buildPetunjukWordHtml(
+  fontCss = "'Times New Roman', Times, Georgia, serif"
+): string {
+  return `<div style="border: 1pt solid #000000; background-color: #f8fafc; padding: 6pt 9pt; margin-bottom: 10pt; font-family: ${fontCss}; font-size: 11.5pt; line-height: 1.15;">
+    <div style="font-weight: bold; text-transform: uppercase; margin-bottom: 3pt;">Petunjuk Pengerjaan:</div>
+    <ol style="margin: 0; padding-left: 16pt; line-height: 1.15;">
+      <li style="margin-bottom: 2pt;">Berdoalah terlebih dahulu sebelum mulai mengerjakan soal.</li>
+      <li style="margin-bottom: 2pt;">Isilah identitas diri (Nama, Kelas, No. Absen, dan Hari/Tanggal) pada kolom yang tersedia.</li>
+      <li style="margin-bottom: 2pt;">Periksa kelengkapan nomor urut dan kejelasan cetakan soal sebelum mengerjakan.</li>
+      <li>Dahulukan mengerjakan soal yang dianggap mudah, kerjakan secara jujur, dan periksa kembali sebelum dikumpulkan.</li>
+    </ol>
+  </div>`;
+}
+
+function wrapWordHtmlDocument(
+  title: string,
+  bodyInnerHtml: string,
+  fontCss = "'Times New Roman', Times, Georgia, serif"
+): string {
+  return `<html xmlns:o='urn:schemas-microsoft-com:office:office' xmlns:w='urn:schemas-microsoft-com:office:word' xmlns='http://www.w3.org/TR/REC-html40'>
+<head>
+  <meta charset="utf-8">
+  <title>${escapeHtml(title)}</title>
+  <style>
+    @page Section1 {
+      size: 595.3pt 841.9pt; /* A4 Portrait */
+      margin: 20mm 20mm 20mm 20mm; /* Margin standar SAS A4 (2 cm) */
+      mso-header-margin: 12mm;
+      mso-footer-margin: 12mm;
+      mso-paper-source: 0;
+    }
+    div.Section1 { page: Section1; }
+    body {
+      font-family: ${fontCss};
+      font-size: 12pt;
+      color: #000000;
+      line-height: 1.15;
+    }
+    table {
+      font-family: ${fontCss};
+      border-collapse: collapse;
+      line-height: 1.15;
+    }
+    p, div, li, td, th {
+      font-family: ${fontCss};
+      line-height: 1.15;
+    }
+  </style>
+</head>
+<body>
+  <div class="Section1">
+    ${bodyInnerHtml}
+  </div>
+</body>
+</html>`;
+}
+
 /**
- * 1. Export as Word Document (.doc) with complete educational layout & tables
+ * 1. Export as Word Document (.doc) — configurable font 12pt, spasi 1.15, A4 standard margins (20mm)
  */
 export function exportToWordDoc(
   filename: string,
   content: string,
   metadata: ExportMetadata
 ): void {
-  let parsedContent = markdownToWordHtml(content);
+  const fontCss = getDocumentFontOption(metadata.fontFamily).cssStack;
+  let parsedContent = markdownToWordHtml(content, fontCss);
 
   // Inject uploaded custom question images directly into matching question blocks in Word (.doc)
   if (metadata.customQuestionImages && Object.keys(metadata.customQuestionImages).length > 0) {
     for (const [qNumStr, dataUrl] of Object.entries(metadata.customQuestionImages)) {
       if (!dataUrl) continue;
-      const imgBlock = `<div style="margin: 8px 0; text-align: left;"><img src="${dataUrl}" width="320" style="max-width: 100%; height: auto; border: 1px solid #cbd5e1; border-radius: 6px;" /></div>`;
-      const qRegex = new RegExp(`(<b>Soal\\s+${qNumStr}\\.[^<]*<\\/b>[^<]*(?:<br\\/>)?)`, 'i');
+      const imgBlock = `<div style="margin: 6pt 0; text-align: center;"><img src="${dataUrl}" width="290" style="max-width: 100%; height: auto; border: 1pt solid #94a3b8;" /><div style="font-size: 10pt; font-style: italic;">Gambar Soal No. ${qNumStr}</div></div>`;
+      const qRegex = new RegExp(`(<b>(?:Soal\\s+)?${qNumStr}\\.[^<]*<\\/b>[^<]*(?:<br\\/>)?)`, 'i');
       if (qRegex.test(parsedContent)) {
         parsedContent = parsedContent.replace(qRegex, `$1${imgBlock}`);
       } else {
-        parsedContent += `<p style="font-size:10pt;font-weight:bold;">Lampiran Gambar Soal #${qNumStr}:</p>${imgBlock}`;
+        parsedContent += `<p style="font-size:11pt;font-weight:bold;">Lampiran Gambar Soal No. ${qNumStr}:</p>${imgBlock}`;
       }
     }
   }
 
-  const wordDocumentHtml = `
-<html xmlns:o='urn:schemas-microsoft-com:office:office' xmlns:w='urn:schemas-microsoft-com:office:word' xmlns='http://www.w3.org/TR/REC-html40'>
-<head>
-  <meta charset="utf-8">
-  <title>${metadata.title}</title>
-  <style>
-    @page Section1 {
-      size: 595.3pt 841.9pt; /* A4 Portrait */
-      margin: 1.0in 1.0in 1.0in 1.0in;
-      mso-header-margin: 36.0pt;
-      mso-footer-margin: 36.0pt;
-      mso-paper-source: 0;
-    }
-    div.Section1 { page: Section1; }
-    body {
-      font-family: 'Calibri', 'Arial', sans-serif;
-      font-size: 11pt;
-      color: #1e293b;
-      line-height: 1.5;
-    }
-    .header-table {
-      width: 100%;
-      border-collapse: collapse;
-      border-bottom: 3px double #059669;
-      margin-bottom: 16px;
-      padding-bottom: 8px;
-    }
-    .identity-table {
-      width: 100%;
-      border-collapse: collapse;
-      background-color: #f8fafc;
-      border: 1px solid #cbd5e1;
-      margin-bottom: 18px;
-    }
-    .identity-table td {
-      padding: 6px 10px;
-      font-size: 10.5pt;
-      border: 1px solid #e2e8f0;
-    }
-    .dotted-line {
-      border-bottom: 1px dotted #94a3b8;
-      display: inline-block;
-      width: 100%;
-      height: 14px;
-    }
-    .score-box {
-      border: 2px dashed #059669;
-      background-color: #ecfdf5;
-      text-align: center;
-      padding: 8px;
-      font-weight: bold;
-    }
-    .footer-note {
-      margin-top: 30px;
-      padding-top: 10px;
-      border-top: 1px solid #cbd5e1;
-      font-size: 9pt;
-      color: #64748b;
-      text-align: center;
-    }
-  </style>
-</head>
-<body>
-  <div class="Section1">
-    <!-- Header -->
-    ${
-      metadata.kopSoal?.enabled
-        ? `<table style="width: 100%; border-collapse: collapse; border-bottom: 3px double #0f172a; margin-bottom: 12px; padding-bottom: 8px;">
+  const studentAndPetunjuk = metadata.skipStudentIdentity
+    ? ''
+    : `${buildStudentIdentityWordTableHtml(metadata, fontCss)}\n    ${buildPetunjukWordHtml(fontCss)}`;
+
+  const footerSignature = metadata.skipStudentIdentity
+    ? `<table style="width: 100%; margin-top: 24pt; border-collapse: collapse; font-size: 11pt;">
       <tr>
-        ${
-          metadata.kopSoal.logoDataUrl
-            ? `<td style="width: 72px; text-align: center; vertical-align: middle;"><img src="${metadata.kopSoal.logoDataUrl}" width="64" height="64" style="object-fit: contain;" /></td>`
-            : ''
-        }
-        <td style="text-align: center; vertical-align: middle; padding: 4px 8px;">
-          ${metadata.kopSoal.institutionLine1 ? `<div style="font-size: 9.5pt; font-weight: bold; text-transform: uppercase; color: #334155;">${metadata.kopSoal.institutionLine1}</div>` : ''}
-          ${metadata.kopSoal.institutionLine2 ? `<div style="font-size: 10.5pt; font-weight: bold; text-transform: uppercase; color: #1e293b;">${metadata.kopSoal.institutionLine2}</div>` : ''}
-          <div style="font-size: 14.5pt; font-weight: bold; text-transform: uppercase; color: #0f172a; margin: 2px 0;">${metadata.kopSoal.schoolName || metadata.categoryTitle || 'SATUAN PENDIDIKAN'}</div>
-          ${metadata.kopSoal.schoolAddress ? `<div style="font-size: 8.5pt; color: #475569;">${metadata.kopSoal.schoolAddress}</div>` : ''}
+        <td style="width: 50%; text-align: center; border: none;">
+          Mengetahui / Kepala Sekolah,<br/><br/><br/><br/>
+          <b>( ____________________________ )</b>
         </td>
-        ${
-          metadata.kopSoal.secondaryLogoDataUrl
-            ? `<td style="width: 72px; text-align: center; vertical-align: middle;"><img src="${metadata.kopSoal.secondaryLogoDataUrl}" width="64" height="64" style="object-fit: contain;" /></td>`
-            : ''
-        }
-      </tr>
-    </table>
-    <div style="text-align: center; margin-bottom: 12px;">
-      <div style="font-size: 12pt; font-weight: bold; text-transform: uppercase; color: #0f172a;">${metadata.kopSoal.examHeaderTitle || metadata.title}</div>
-      <div style="font-size: 9.5pt; color: #334155;">Mata Pelajaran: <b>${metadata.subject}</b> | Kelas: <b>${metadata.gradeClass}</b> | Tahun Ajaran: <b>${metadata.kopSoal.academicYear || '2026/2027'}</b> | Waktu: <b>${metadata.kopSoal.durationText || '90 Menit'}</b></div>
-    </div>`
-        : `<table class="header-table">
-      <tr>
-        <td style="width: 80%;">
-          <div style="font-size: 9.5pt; font-weight: bold; color: #047857; text-transform: uppercase; letter-spacing: 1px;">
-            ${
-              metadata.categoryTitle && metadata.categoryTitle.toLowerCase().includes('kuis')
-                ? 'LEMBAR KUIS & EVALUASI PESERTA DIDIK • KURIKULUM MERDEKA'
-                : 'LEMBAR KERJA PESERTA DIDIK (LKPD) • KURIKULUM MERDEKA'
-            }
-          </div>
-          <div style="font-size: 16pt; font-weight: bold; color: #0f172a; margin-top: 2px;">
-            ${metadata.title || metadata.topic}
-          </div>
-          <div style="font-size: 10.5pt; color: #334155; margin-top: 2px;">
-            Mata Pelajaran: <b>${metadata.subject}</b> | Jenjang: <b>${metadata.gradeClass}</b>
-          </div>
-        </td>
-        <td style="width: 20%; text-align: right; vertical-align: top;">
-          <div style="background-color: #d1fae5; color: #065f46; font-size: 10pt; font-weight: bold; padding: 4px 8px; border-radius: 4px; display: inline-block;">
-            ${metadata.categoryTitle || 'Media Ajar'}
-          </div>
+        <td style="width: 50%; text-align: center; border: none;">
+          Guru Mata Pelajaran,<br/><br/><br/><br/>
+          <b>( ${escapeHtml(metadata.kopSoal?.teacherName || '____________________________')} )</b>
         </td>
       </tr>
     </table>`
-    }
-
-    <!-- Student Identity Box -->
-    <table class="identity-table">
+    : `<table style="width: 100%; margin-top: 24pt; border-collapse: collapse; font-size: 11pt;">
       <tr>
-        <td style="width: 20%; font-weight: bold;">Nama Siswa / Tim :</td>
-        <td style="width: 50%;"><div class="dotted-line"></div></td>
-        <td rowspan="3" style="width: 30%; vertical-align: middle;">
-          <div class="score-box">
-            <div style="font-size: 9pt; color: #047857; text-transform: uppercase;">Nilai / Paraf Guru</div>
-            <div style="font-size: 18pt; color: #059669; margin: 4px 0;">___ / 100</div>
-            <div style="font-size: 8pt; color: #d97706;">★★★★★</div>
-          </div>
+        <td style="width: 50%; text-align: center; border: none;">
+          Mengetahui / Guru Mata Pelajaran,<br/><br/><br/><br/>
+          <b>( ${escapeHtml(metadata.kopSoal?.teacherName || '____________________________')} )</b>
+        </td>
+        <td style="width: 50%; text-align: center; border: none;">
+          Peserta Didik,<br/><br/><br/><br/>
+          <b>( ____________________________ )</b>
         </td>
       </tr>
-      <tr>
-        <td style="font-weight: bold;">Kelas / No. Absen :</td>
-        <td><b>${metadata.gradeClass}</b> / <div class="dotted-line" style="width: 60px;"></div></td>
-      </tr>
-      <tr>
-        <td style="font-weight: bold;">Hari / Tanggal :</td>
-        <td><div class="dotted-line"></div></td>
-      </tr>
-    </table>
+    </table>`;
 
-    <!-- Main Content Generated by AI -->
-    <div class="main-content">
-      ${parsedContent}
-    </div>
-
-    <!-- Student & Teacher Reflection Signatures -->
-    <table style="width: 100%; margin-top: 35px; border-collapse: collapse;">
-      <tr>
-        <td style="width: 50%; text-align: center; font-size: 10pt;">
-          Mengetahui / Guru Mata Pelajaran,
-          <br/><br/><br/><br/>
-          <b>( ______________________________ )</b><br/>
-          NIP. ............................................
-        </td>
-        <td style="width: 50%; text-align: center; font-size: 10pt;">
-          Peserta Didik / Ketua Regu,
-          <br/><br/><br/><br/>
-          <b>( ______________________________ )</b><br/>
-          NISN. ............................................
-        </td>
-      </tr>
-    </table>
-
-    <div class="footer-note">
-      Dokumen LKPD Edukatif Interaktif • Disusun Menggunakan Prompt Generator Media Ajar Kurikulum Merdeka
-    </div>
-  </div>
-</body>
-</html>
+  const bodyHtml = `
+    ${buildKopWordHeaderHtml(metadata, fontCss)}
+    ${studentAndPetunjuk}
+    <div class="main-content">${parsedContent}</div>
+    ${footerSignature}
   `;
 
+  const wordDocumentHtml = wrapWordHtmlDocument(metadata.title, bodyHtml, fontCss);
   const blob = new Blob(['\ufeff' + wordDocumentHtml], {
     type: 'application/msword;charset=utf-8',
   });
@@ -319,6 +370,347 @@ export function exportToWordDoc(
   a.click();
   document.body.removeChild(a);
   URL.revokeObjectURL(url);
+}
+
+export interface StructuredExamQuestionForExport {
+  number: number;
+  typeLabel: string;
+  sectionCode: string;
+  level: string;
+  difficultyLabel: string;
+  visualRole: 'ilustrasi' | 'diagram' | 'petaKonsep' | null;
+  visualLabel: string;
+  indicator: string;
+  stem: string;
+  dataTable?: { headers: string[]; rows: string[][] };
+  options?: string[];
+  answerKey: string;
+  scoreWeight: number;
+  coreConcept: string;
+  stepAnalysis: string[];
+  distractorNotes: string;
+}
+
+export interface StructuredExamExportPayload {
+  metadata: ExportMetadata;
+  assessmentType: string;
+  learningObjective: string;
+  includeKisiKisi: boolean;
+  includeAnswerKey: boolean;
+  includeScoringRubric: boolean;
+  totalMaxScore: number;
+  questions: StructuredExamQuestionForExport[];
+}
+
+export function buildStructuredExamWordBodyHtml(
+  payload: StructuredExamExportPayload
+): string {
+  const { metadata, questions, totalMaxScore, learningObjective } = payload;
+  const fontCss = getDocumentFontOption(metadata.fontFamily).cssStack;
+
+  // Group consecutive questions by typeLabel in exact sequential order (No. 1 .. N)
+  const sections: { typeLabel: string; items: StructuredExamQuestionForExport[] }[] = [];
+  for (const q of questions) {
+    const last = sections[sections.length - 1];
+    if (last && last.typeLabel === q.typeLabel) {
+      last.items.push(q);
+    } else {
+      sections.push({ typeLabel: q.typeLabel, items: [q] });
+    }
+  }
+  const romanNumerals = ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX'];
+
+  const headerAndInstructionsHtml = `
+    ${buildKopWordHeaderHtml(metadata, fontCss)}
+    ${buildStudentIdentityWordTableHtml(metadata, fontCss)}
+    ${buildPetunjukWordHtml(fontCss)}
+  `;
+
+  // Section: Kisi-Kisi Penyusunan Soal (berurutan No. 1 .. N sebelum Naskah Soal)
+  const kisiSectionHtml = payload.includeKisiKisi
+    ? `
+    <div style="font-size: 12pt; font-weight: bold; text-transform: uppercase; border-bottom: 1.5pt solid #000000; padding-bottom: 3pt; margin: 10pt 0 6pt 0; line-height: 1.15;">
+      A. KISI-KISI PENYUSUNAN SOAL (${questions.length} BUTIR SOAL)
+    </div>
+    <div style="font-size: 11pt; margin-bottom: 6pt; line-height: 1.15;"><b>Tujuan Pembelajaran:</b> ${escapeHtml(learningObjective || metadata.topic)}</div>
+    <table style="width: 100%; border-collapse: collapse; margin-bottom: 12pt; font-size: 10.5pt; line-height: 1.15;">
+      <thead>
+        <tr>
+          <th style="border: 1pt solid #000000; padding: 3.5pt 5pt; background-color: #f1f5f9; width: 26pt; text-align: center;">No</th>
+          <th style="border: 1pt solid #000000; padding: 3.5pt 5pt; background-color: #f1f5f9; text-align: left;">Indikator Pencapaian Kompetensi</th>
+          <th style="border: 1pt solid #000000; padding: 3.5pt 5pt; background-color: #f1f5f9; text-align: left;">Bentuk Soal</th>
+          <th style="border: 1pt solid #000000; padding: 3.5pt 5pt; background-color: #f1f5f9; width: 40pt; text-align: center;">Level</th>
+          <th style="border: 1pt solid #000000; padding: 3.5pt 5pt; background-color: #f1f5f9; width: 54pt; text-align: center;">Kesulitan</th>
+          <th style="border: 1pt solid #000000; padding: 3.5pt 5pt; background-color: #f1f5f9; width: 38pt; text-align: center;">Bobot</th>
+          <th style="border: 1pt solid #000000; padding: 3.5pt 5pt; background-color: #f1f5f9; text-align: left;">Stimulus</th>
+        </tr>
+      </thead>
+      <tbody>
+        ${questions
+          .map(
+            (q) => `<tr>
+              <td style="border: 1pt solid #000000; padding: 3.5pt 5pt; text-align: center; font-weight: bold;">${q.number}</td>
+              <td style="border: 1pt solid #000000; padding: 3.5pt 5pt;">${escapeHtml(q.indicator)}</td>
+              <td style="border: 1pt solid #000000; padding: 3.5pt 5pt;">${escapeHtml(q.typeLabel)}</td>
+              <td style="border: 1pt solid #000000; padding: 3.5pt 5pt; text-align: center;">${escapeHtml(q.level)}</td>
+              <td style="border: 1pt solid #000000; padding: 3.5pt 5pt; text-align: center;">${escapeHtml(q.difficultyLabel)}</td>
+              <td style="border: 1pt solid #000000; padding: 3.5pt 5pt; text-align: center;">${q.scoreWeight}</td>
+              <td style="border: 1pt solid #000000; padding: 3.5pt 5pt;">${q.visualRole ? escapeHtml(q.visualLabel) : 'Teks'}</td>
+            </tr>`
+          )
+          .join('')}
+      </tbody>
+    </table>`
+    : '';
+
+  const soalSectionsHtml = sections
+    .map((sec, sIdx) => {
+      const startNo = sec.items[0].number;
+      const endNo = sec.items[sec.items.length - 1].number;
+      const rangeLabel = startNo === endNo ? `Nomor ${startNo}` : `Nomor ${startNo} – ${endNo}`;
+      const sectionHeading = `<div style="font-size: 12pt; font-weight: bold; margin: 10pt 0 5pt 0; font-family: ${fontCss}; line-height: 1.15;">${romanNumerals[sIdx % romanNumerals.length]}. ${escapeHtml(sec.typeLabel)} (${rangeLabel})</div>`;
+
+      const itemsHtml = sec.items
+        .map((q) => {
+          const customImg = metadata.customQuestionImages?.[q.number];
+          const imgHtml = customImg
+            ? `<div style="margin: 5pt 0; text-align: left;"><img src="${customImg}" width="290" style="max-width: 100%; height: auto; border: 1pt solid #94a3b8;" /><div style="font-size: 10pt; font-style: italic; line-height: 1.15;">Gambar ${q.number}. Stimulus Soal #${q.number}</div></div>`
+            : q.visualRole
+            ? `<div style="margin: 4pt 0; padding: 4pt 8pt; border: 1pt dashed #64748b; font-size: 10.5pt; font-style: italic; background-color: #f8fafc; line-height: 1.15;">[Lampiran Visual Soal #${q.number}: ${escapeHtml(q.visualLabel)}]</div>`
+            : '';
+
+          const tableHtml = q.dataTable
+            ? `<table style="width: 100%; border-collapse: collapse; margin: 5pt 0; font-size: 11pt; line-height: 1.15;">
+                <thead>
+                  <tr>${q.dataTable.headers
+                    .map(
+                      (h) =>
+                        `<th style="border: 1pt solid #000000; padding: 3.5pt 6pt; background-color: #f1f5f9; text-align: left; font-weight: bold;">${escapeHtml(h)}</th>`
+                    )
+                    .join('')}</tr>
+                </thead>
+                <tbody>
+                  ${q.dataTable.rows
+                    .map(
+                      (row) =>
+                        `<tr>${row
+                          .map(
+                            (cell) =>
+                              `<td style="border: 1pt solid #000000; padding: 3.5pt 6pt; vertical-align: top;">${escapeHtml(cell)}</td>`
+                          )
+                          .join('')}</tr>`
+                    )
+                    .join('')}
+                </tbody>
+              </table>`
+            : '';
+
+          const optionsHtml = q.options
+            ? `<table style="width: 100%; border-collapse: collapse; margin-top: 3pt; font-size: 12pt; line-height: 1.15;">
+                ${q.options
+                  .map(
+                    (opt) =>
+                      `<tr><td style="border: none; padding: 1.5pt 0 1.5pt 2pt; vertical-align: top; line-height: 1.15;">${escapeHtml(opt)}</td></tr>`
+                  )
+                  .join('')}
+              </table>`
+            : !q.dataTable
+            ? `<div style="margin-top: 6pt; font-size: 11pt; color: #334155; line-height: 1.15;">Jawaban: ..........................................................................................................</div>`
+            : '';
+
+          return `<table style="width: 100%; border-collapse: collapse; margin-bottom: 8pt; page-break-inside: avoid; break-inside: avoid; line-height: 1.15;">
+            <tr>
+              <td style="width: 24pt; vertical-align: top; border: none; font-weight: bold; font-size: 12pt; padding: 0; line-height: 1.15;">${q.number}.</td>
+              <td style="vertical-align: top; border: none; font-size: 12pt; padding: 0; text-align: justify; line-height: 1.15;">
+                ${imgHtml}
+                <div style="line-height: 1.15;">${escapeHtml(q.stem)}</div>
+                ${tableHtml}
+                ${optionsHtml}
+              </td>
+            </tr>
+          </table>`;
+        })
+        .join('');
+
+      return sectionHeading + itemsHtml;
+    })
+    .join('');
+
+  const naskahSectionHtml = `
+    <div style="font-size: 12pt; font-weight: bold; text-transform: uppercase; border-bottom: 1.5pt solid #000000; padding-bottom: 3pt; margin: 10pt 0 6pt 0; line-height: 1.15;">
+      ${payload.includeKisiKisi ? 'B. ' : ''}NASKAH SOAL (${questions.length} BUTIR SOAL)
+    </div>
+    ${soalSectionsHtml}
+    <div style="margin-top: 14pt; text-align: center; font-style: italic; font-size: 11pt; border-top: 1pt solid #cbd5e1; padding-top: 6pt; line-height: 1.15;">
+      --- Selamat Mengerjakan dengan Jujur dan Teliti ---
+    </div>
+  `;
+
+  // Kunci Jawaban & Pembahasan — WAJIB DI HALAMAN TERPISAH
+  const kunciSectionHtml = payload.includeAnswerKey
+    ? `${WORD_PAGE_BREAK}
+    <div style="text-align: center; border-bottom: 3px double #000000; padding-bottom: 6pt; margin-bottom: 8pt; line-height: 1.15;">
+      <div style="font-size: 13pt; font-weight: bold; text-transform: uppercase;">KUNCI JAWABAN, PEMBAHASAN &amp; PEDOMAN PENSKORAN</div>
+      <div style="font-size: 11pt;">${escapeHtml(metadata.title)} &nbsp;|&nbsp; ${escapeHtml(metadata.subject)} (${escapeHtml(metadata.gradeClass)})</div>
+    </div>
+    <div style="font-size: 12pt; font-weight: bold; margin: 6pt 0 4pt 0; line-height: 1.15;">1. Tabel Rekap Kunci Jawaban Cepat (Skor Maksimal: ${totalMaxScore} Poin)</div>
+    <table style="width: 100%; border-collapse: collapse; margin-bottom: 8pt; font-size: 11pt; line-height: 1.15;">
+      <thead>
+        <tr>
+          <th style="border: 1pt solid #000000; padding: 3.5pt 6pt; background-color: #f1f5f9; width: 32pt; text-align: center;">No</th>
+          <th style="border: 1pt solid #000000; padding: 3.5pt 6pt; background-color: #f1f5f9; text-align: left;">Bentuk Soal</th>
+          <th style="border: 1pt solid #000000; padding: 3.5pt 6pt; background-color: #f1f5f9; width: 46pt; text-align: center;">Level</th>
+          <th style="border: 1pt solid #000000; padding: 3.5pt 6pt; background-color: #f1f5f9; text-align: center;">Kunci Jawaban</th>
+          <th style="border: 1pt solid #000000; padding: 3.5pt 6pt; background-color: #f1f5f9; width: 46pt; text-align: center;">Bobot</th>
+        </tr>
+      </thead>
+      <tbody>
+        ${questions
+          .map(
+            (q) => `<tr>
+              <td style="border: 1pt solid #000000; padding: 3.5pt 6pt; text-align: center; font-weight: bold;">${q.number}</td>
+              <td style="border: 1pt solid #000000; padding: 3.5pt 6pt;">${escapeHtml(q.typeLabel)}</td>
+              <td style="border: 1pt solid #000000; padding: 3.5pt 6pt; text-align: center;">${escapeHtml(q.level)}</td>
+              <td style="border: 1pt solid #000000; padding: 3.5pt 6pt; text-align: center; font-weight: bold;">${escapeHtml(q.answerKey)}</td>
+              <td style="border: 1pt solid #000000; padding: 3.5pt 6pt; text-align: center;">${q.scoreWeight}</td>
+            </tr>`
+          )
+          .join('')}
+      </tbody>
+    </table>
+    ${
+      payload.includeScoringRubric
+        ? `<div style="border: 1pt solid #000000; padding: 5pt 8pt; margin-bottom: 8pt; background-color: #f8fafc; font-size: 11pt; line-height: 1.15;">
+            <b>2. Pedoman Penskoran &amp; KKTP:</b><br/>
+            Nilai Akhir = (Skor Perolehan / ${totalMaxScore}) &times; 100<br/>
+            Kriteria Ketuntasan: &ge; 86 (Mahir / Pengayaan) &nbsp;|&nbsp; 75–85 (Tuntas / Cakap) &nbsp;|&nbsp; &lt; 75 (Remedial Terbimbing)
+          </div>`
+        : ''
+    }
+    <div style="font-size: 12pt; font-weight: bold; margin: 6pt 0 4pt 0; line-height: 1.15;">3. Pembahasan Langkah Demi Langkah Per Butir Soal</div>
+    <table style="width: 100%; border-collapse: collapse; font-size: 11pt; line-height: 1.15;">
+      <thead>
+        <tr>
+          <th style="border: 1pt solid #000000; padding: 3.5pt 6pt; background-color: #f1f5f9; width: 32pt; text-align: center;">No</th>
+          <th style="border: 1pt solid #000000; padding: 3.5pt 6pt; background-color: #f1f5f9; width: 85pt; text-align: center;">Kunci &amp; Bobot</th>
+          <th style="border: 1pt solid #000000; padding: 3.5pt 6pt; background-color: #f1f5f9; text-align: left;">Konsep Inti, Langkah Analisis &amp; Catatan Pengecoh</th>
+        </tr>
+      </thead>
+      <tbody>
+        ${questions
+          .map(
+            (q) => `<tr>
+              <td style="border: 1pt solid #000000; padding: 3.5pt 6pt; text-align: center; font-weight: bold; vertical-align: top;">${q.number}</td>
+              <td style="border: 1pt solid #000000; padding: 3.5pt 6pt; text-align: center; vertical-align: top;">
+                <b>${escapeHtml(q.answerKey)}</b><br/>
+                <span style="font-size: 10pt;">(${q.scoreWeight} poin)</span>
+              </td>
+              <td style="border: 1pt solid #000000; padding: 3.5pt 6pt; vertical-align: top; text-align: justify;">
+                <b>Konsep:</b> ${escapeHtml(q.coreConcept)}<br/>
+                <b>Analisis:</b> ${escapeHtml(q.stepAnalysis.join(' -> '))}<br/>
+                <b>Catatan:</b> ${escapeHtml(q.distractorNotes)}
+              </td>
+            </tr>`
+          )
+          .join('')}
+      </tbody>
+    </table>`
+    : '';
+
+  return headerAndInstructionsHtml + kisiSectionHtml + naskahSectionHtml + kunciSectionHtml;
+}
+
+export function exportStructuredExamToWordDoc(
+  filename: string,
+  payload: StructuredExamExportPayload
+): void {
+  const fontCss = getDocumentFontOption(payload.metadata.fontFamily).cssStack;
+  const bodyHtml = buildStructuredExamWordBodyHtml(payload);
+  const wordDocumentHtml = wrapWordHtmlDocument(payload.metadata.title, bodyHtml, fontCss);
+  const blob = new Blob(['\ufeff' + wordDocumentHtml], {
+    type: 'application/msword;charset=utf-8',
+  });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `${filename.replace(/[/\\?%*:|"<>]/g, '-')}.doc`;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+}
+
+export async function copyFormattedExamToClipboard(
+  payload: StructuredExamExportPayload
+): Promise<boolean> {
+  const fontCss = getDocumentFontOption(payload.metadata.fontFamily).cssStack;
+  const bodyHtml = buildStructuredExamWordBodyHtml(payload);
+  const fullHtml = `<div style="font-family: ${fontCss}; font-size: 12pt; color: #000000; line-height: 1.15;">${bodyHtml}</div>`;
+
+  const plainLines: string[] = [
+    payload.metadata.kopSoal?.schoolName || '',
+    payload.metadata.title,
+    `Mata Pelajaran: ${payload.metadata.subject} | Kelas: ${payload.metadata.gradeClass}`,
+    '',
+    'Nama Peserta Didik : ........................................',
+    `Kelas / No. Absen  : ${payload.metadata.gradeClass} / .....................`,
+    'Hari / Tanggal     : ........................................',
+    '',
+    'PETUNJUK PENGERJAAN:',
+    '1. Berdoalah sebelum mulai mengerjakan soal.',
+    '2. Tulislah identitas diri pada kolom yang tersedia.',
+    '3. Periksa kelengkapan nomor urut soal sebelum mengerjakan.',
+    '4. Dahulukan soal yang dianggap mudah dan periksa kembali sebelum dikumpulkan.',
+    '',
+  ];
+
+  if (payload.includeKisiKisi) {
+    plainLines.push('=== KISI-KISI PENYUSUNAN SOAL ===');
+    for (const q of payload.questions) {
+      plainLines.push(
+        `${q.number}. ${q.indicator} | ${q.typeLabel} | ${q.level} | ${q.difficultyLabel} | Bobot ${q.scoreWeight}`
+      );
+    }
+    plainLines.push('');
+  }
+
+  plainLines.push('=== NASKAH SOAL ===', '');
+  for (const q of payload.questions) {
+    plainLines.push(`${q.number}. ${q.stem}`);
+    if (q.options) {
+      q.options.forEach((o) => plainLines.push(`   ${o}`));
+    }
+    plainLines.push('');
+  }
+
+  if (payload.includeAnswerKey) {
+    plainLines.push('=== KUNCI JAWABAN & PEMBAHASAN (HALAMAN TERPISAH) ===', '');
+    for (const q of payload.questions) {
+      plainLines.push(
+        `${q.number}. Kunci: ${q.answerKey} (Bobot ${q.scoreWeight}) — ${q.coreConcept} Langkah: ${q.stepAnalysis.join(' -> ')}`
+      );
+    }
+  }
+  const plainText = plainLines.filter((l) => l !== undefined).join('\n');
+
+  try {
+    if (typeof ClipboardItem !== 'undefined' && navigator.clipboard?.write) {
+      await navigator.clipboard.write([
+        new ClipboardItem({
+          'text/html': new Blob([fullHtml], { type: 'text/html' }),
+          'text/plain': new Blob([plainText], { type: 'text/plain' }),
+        }),
+      ]);
+      return true;
+    }
+  } catch {}
+
+  try {
+    await navigator.clipboard.writeText(plainText);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 let sharedColorCanvasCtx: CanvasRenderingContext2D | null = null;
@@ -752,55 +1144,82 @@ export async function exportToImage(
 
 /**
  * 3. Export DOM element as standard print-ready PDF (.pdf) formatted for A4 Portrait printing.
- * Automatically captures each `.a4-print-page` individually so multi-page workbooks/quizzes never clip text!
+ * Stages cloned pages in an offscreen 794px A4 container so both mobile and desktop generate
+ * identical A4 portrait sheets with standard margins, crisp tables, and zero UI button clutter.
  */
 export async function exportToPdf(
   element: HTMLElement,
   filename: string
 ): Promise<void> {
-  const prevTransform = element.style.transform;
-  const prevDisplay = element.style.display;
-  const prevPosition = element.style.position;
-  const prevLeft = element.style.left;
-  const prevTop = element.style.top;
-  const prevWidth = element.style.width;
-  const prevBackground = element.style.background;
-  const prevZIndex = element.style.zIndex;
+  const stagingHost = document.createElement('div');
+  stagingHost.style.position = 'fixed';
+  stagingHost.style.left = '-12000px';
+  stagingHost.style.top = '0';
+  stagingHost.style.width = '794px';
+  stagingHost.style.background = '#ffffff';
+  stagingHost.style.padding = '0';
+  stagingHost.style.margin = '0';
+  stagingHost.style.zIndex = '-1';
 
-  const isInitiallyHidden =
-    typeof window !== 'undefined' && window.getComputedStyle(element).display === 'none';
+  const clonedRoot = element.cloneNode(true) as HTMLElement;
+  clonedRoot.classList.remove('hidden', 'print:block');
+  clonedRoot.style.display = 'block';
+  clonedRoot.style.width = '794px';
+  clonedRoot.style.maxWidth = '794px';
+  clonedRoot.style.transform = 'none';
+  clonedRoot.style.background = '#ffffff';
+  clonedRoot.style.padding = '0';
+  clonedRoot.style.margin = '0';
 
-  if (isInitiallyHidden) {
-    element.style.display = 'block';
-    element.style.position = 'fixed';
-    element.style.left = '-99999px';
-    element.style.top = '0';
-    element.style.width = '794px';
-    element.style.background = '#ffffff';
-    element.style.zIndex = '-1';
+  clonedRoot
+    .querySelectorAll('.print\\:hidden, [data-html2canvas-ignore="true"]')
+    .forEach((node) => node.remove());
+
+  const stagedPages = Array.from(clonedRoot.querySelectorAll('.a4-print-page')) as HTMLElement[];
+  for (const p of stagedPages) {
+    p.style.width = '794px';
+    p.style.maxWidth = '794px';
+    p.style.border = 'none';
+    p.style.borderRadius = '0';
+    p.style.boxShadow = 'none';
+    p.style.padding = '42px 48px';
+    p.style.margin = '0';
+    p.style.background = '#ffffff';
   }
 
-  element.style.transform = 'none';
+  stagingHost.appendChild(clonedRoot);
+  document.body.appendChild(stagingHost);
 
   try {
+    // Ensure cloned images are decoded before rasterizing
+    const imgs = Array.from(stagingHost.querySelectorAll('img'));
+    await Promise.all(
+      imgs.map(
+        (img) =>
+          img.complete ||
+          new Promise<void>((resolve) => {
+            img.onload = () => resolve();
+            img.onerror = () => resolve();
+          })
+      )
+    );
+
     const pdf = new jsPDF({
       orientation: 'portrait',
       unit: 'mm',
       format: 'a4',
     });
 
-    const pageWidth = 210; // A4 width in mm
-    const pageHeight = 297; // A4 height in mm
-    const margin = 6;
+    const pageWidth = 210;
+    const pageHeight = 297;
+    const margin = 8;
     const contentWidth = pageWidth - margin * 2;
     const maxPageContentHeight = pageHeight - margin * 2;
 
-    const a4Pages = Array.from(element.querySelectorAll('.a4-print-page')) as HTMLElement[];
-
-    if (a4Pages.length > 0) {
+    if (stagedPages.length > 0) {
       let isFirstPdfPage = true;
 
-      for (const pageEl of a4Pages) {
+      for (const pageEl of stagedPages) {
         const canvas = await captureElementToCanvas(pageEl);
 
         const imgData = canvas.toDataURL('image/png');
@@ -814,7 +1233,6 @@ export async function exportToPdf(
         if (naturalHeight <= maxPageContentHeight) {
           pdf.addImage(imgData, 'PNG', margin, margin, contentWidth, naturalHeight);
         } else {
-          // Scale proportionally to fit cleanly onto one A4 page if slightly taller than 285mm
           const fitScale = maxPageContentHeight / naturalHeight;
           const fittedWidth = contentWidth * fitScale;
           const fittedHeight = maxPageContentHeight;
@@ -823,8 +1241,7 @@ export async function exportToPdf(
         }
       }
     } else {
-      const canvas = await captureElementToCanvas(element);
-
+      const canvas = await captureElementToCanvas(clonedRoot);
       const imgData = canvas.toDataURL('image/png');
       const contentHeight = (canvas.height * contentWidth) / canvas.width;
 
@@ -848,15 +1265,8 @@ export async function exportToPdf(
 
     pdf.save(`${filename.replace(/[/\\?%*:|"<>]/g, '-')}.pdf`);
   } finally {
-    element.style.transform = prevTransform;
-    if (isInitiallyHidden) {
-      element.style.display = prevDisplay;
-      element.style.position = prevPosition;
-      element.style.left = prevLeft;
-      element.style.top = prevTop;
-      element.style.width = prevWidth;
-      element.style.background = prevBackground;
-      element.style.zIndex = prevZIndex;
+    if (stagingHost.parentNode) {
+      stagingHost.parentNode.removeChild(stagingHost);
     }
   }
 }
@@ -868,8 +1278,11 @@ export async function exportToPdf(
 export function exportToPrintHtml(
   element: HTMLElement,
   filename: string,
-  docTitle = 'Naskah Soal Siap Cetak A4'
+  docTitle = 'Naskah Soal Siap Cetak A4',
+  fontFamily: DocumentFontFamily = 'times-new-roman'
 ): void {
+  const fontOption = getDocumentFontOption(fontFamily);
+  const fontCss = fontOption.cssStack;
   const rootVars = collectRootCssVariables();
   const sanitizedCssChunks: string[] = [];
 
@@ -892,6 +1305,7 @@ export function exportToPrintHtml(
     .querySelectorAll('.print\\:hidden, [data-html2canvas-ignore="true"]')
     .forEach((node) => node.remove());
   clone.classList.remove('hidden', 'print:block');
+  clone.style.transform = 'none';
 
   const safeTitle = docTitle.replace(/</g, '&lt;').replace(/>/g, '&gt;');
   const htmlDoc = `<!DOCTYPE html>
@@ -901,13 +1315,16 @@ export function exportToPrintHtml(
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>${safeTitle}</title>
   <style>
+    :root { --doc-font-family: ${fontCss}; }
     ${sanitizedCssChunks.join('\n')}
     body {
       margin: 0;
       padding: 16px;
       background: #e2e8f0;
-      font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
-      color: #0f172a;
+      font-family: ${fontCss};
+      font-size: 12pt;
+      line-height: 1.15;
+      color: #000000;
     }
     .standalone-print-bar {
       max-width: 210mm;
@@ -921,6 +1338,7 @@ export function exportToPrintHtml(
       align-items: center;
       justify-content: space-between;
       gap: 10px;
+      font-family: system-ui, -apple-system, sans-serif;
     }
     .standalone-print-btn {
       background: #10b981;
@@ -938,14 +1356,17 @@ export function exportToPrintHtml(
     }
     .a4-print-page {
       background: #ffffff;
-      padding: 14mm;
+      padding: 20mm 20mm 20mm 20mm;
       margin-bottom: 14px;
-      border-radius: 8px;
+      border-radius: 6px;
       box-shadow: 0 4px 20px rgba(15, 23, 42, 0.12);
+      transform: none !important;
+      line-height: 1.15;
+      font-family: ${fontCss};
     }
     @media print {
-      @page { size: A4 portrait; margin: 10mm; }
-      body { background: #ffffff !important; padding: 0 !important; }
+      @page { size: A4 portrait; margin: 20mm 20mm 20mm 20mm; }
+      body { background: #ffffff !important; padding: 0 !important; font-family: ${fontCss} !important; font-size: 12pt !important; line-height: 1.15 !important; }
       .standalone-print-bar { display: none !important; }
       .standalone-sheet-wrap { max-width: 100% !important; margin: 0 !important; }
       .a4-print-page {
@@ -965,7 +1386,7 @@ export function exportToPrintHtml(
   <div class="standalone-print-bar">
     <div>
       <div style="font-weight:800;font-size:13px;">${safeTitle}</div>
-      <div style="font-size:11px;color:#cbd5e1;">File A4 Siap Cetak — Klik tombol Cetak Sekarang atau Ctrl+P</div>
+      <div style="font-size:11px;color:#cbd5e1;">Format SAS A4 Standar · ${fontOption.shortName} 12pt · Spasi 1,15 — Klik Cetak Sekarang atau Ctrl+P</div>
     </div>
     <button class="standalone-print-btn" onclick="window.print()">Cetak Sekarang (A4)</button>
   </div>
@@ -1030,4 +1451,334 @@ export function triggerNativePrintWithFallback(onPrintBlocked: () => void): void
     }
   }, 450);
 }
+
+export interface ModulAjarExportMetadata {
+  topic: string;
+  subject: string;
+  gradeClass: string;
+  phaseLabel: string;
+  semester: string;
+  academicYear: string;
+  authorName: string;
+  schoolName: string;
+  schoolLogoDataUrl?: string;
+}
+
+function markdownToModulWordHtml(markdown: string): string {
+  const fontCss = "'Times New Roman', Times, Georgia, serif";
+  const lines = markdown.split('\n');
+  let html = '';
+  let inTable = false;
+  let inList = false;
+  let inQuote = false;
+  let quoteBuffer: string[] = [];
+
+  const flushQuote = () => {
+    if (inQuote && quoteBuffer.length > 0) {
+      const inner = quoteBuffer
+        .map((q) =>
+          q
+            .replace(/\*\*(.*?)\*\*/g, '<b>$1</b>')
+            .replace(/\*(.*?)\*/g, '<i>$1</i>')
+        )
+        .join('<br/>');
+      html += `<div style="border: 0.75pt solid #475569; border-left: 3pt solid #0f172a; background-color: #f8fafc; padding: 8pt 10pt; margin: 8pt 0; font-family: ${fontCss}; font-size: 12pt; line-height: 1.15; text-align: justify; color: #000000;">${inner}</div>`;
+    }
+    inQuote = false;
+    quoteBuffer = [];
+  };
+
+  const formatInline = (txt: string) =>
+    txt
+      .replace(/\*\*(.*?)\*\*/g, '<b>$1</b>')
+      .replace(/\*(.*?)\*/g, '<i>$1</i>')
+      .replace(
+        /`([^`]+)`/g,
+        '<span style="font-family: \'Courier New\', monospace; font-size: 11pt; background-color: #f1f5f9; padding: 1pt 3pt;">$1</span>'
+      );
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i].trim();
+
+    if (line.startsWith('>')) {
+      if (inTable) {
+        html += '</table>';
+        inTable = false;
+      }
+      if (inList) {
+        html += '</ul>';
+        inList = false;
+      }
+      inQuote = true;
+      quoteBuffer.push(line.replace(/^>\s*/, ''));
+      continue;
+    } else if (inQuote) {
+      flushQuote();
+    }
+
+    if (
+      line === '---PAGEBREAK---' ||
+      line === '<!-- PAGE_BREAK -->' ||
+      line === '***PAGEBREAK***'
+    ) {
+      if (inTable) {
+        html += '</table>';
+        inTable = false;
+      }
+      if (inList) {
+        html += '</ul>';
+        inList = false;
+      }
+      html += WORD_PAGE_BREAK;
+      continue;
+    }
+
+    if (line === '---' || line === '***') {
+      if (inTable) {
+        html += '</table>';
+        inTable = false;
+      }
+      if (inList) {
+        html += '</ul>';
+        inList = false;
+      }
+      html += '<hr style="border: none; border-top: 0.75pt solid #64748b; margin: 12pt 0;" />';
+      continue;
+    }
+
+    if (line.startsWith('|') && line.endsWith('|')) {
+      if (inList) {
+        html += '</ul>';
+        inList = false;
+      }
+      if (!inTable) {
+        html += `<table border="1" cellpadding="6" cellspacing="0" style="border-collapse: collapse; width: 100%; margin: 10pt 0; border: 0.75pt solid #334155; font-family: ${fontCss}; font-size: 12pt; line-height: 1.15;">`;
+        inTable = true;
+      }
+      if (line.match(/^\|[\s\-:]+\|/)) {
+        continue;
+      }
+      const cells = line.split('|').slice(1, -1);
+      const isHeader = i + 1 < lines.length && lines[i + 1].trim().match(/^\|[\s\-:]+\|/);
+      html += '<tr>';
+      cells.forEach((c) => {
+        const text = formatInline(c.trim()).replace(/<br\s*\/?>/gi, '<br/>');
+        if (isHeader) {
+          html += `<th style="background-color: #f1f5f9; color: #000000; font-weight: bold; text-align: left; padding: 6pt 8pt; border: 0.75pt solid #334155; font-size: 12pt; line-height: 1.15;">${text}</th>`;
+        } else {
+          html += `<td style="padding: 6pt 8pt; border: 0.75pt solid #334155; vertical-align: top; font-size: 12pt; line-height: 1.15; text-align: left;">${text}</td>`;
+        }
+      });
+      html += '</tr>';
+      continue;
+    } else if (inTable) {
+      html += '</table>';
+      inTable = false;
+    }
+
+    if (line.match(/^[-*]\s+/)) {
+      if (!inList) {
+        html += `<ul style="margin: 6pt 0; padding-left: 20pt; font-family: ${fontCss}; font-size: 12pt; line-height: 1.15;">`;
+        inList = true;
+      }
+      html += `<li style="margin-bottom: 4pt; line-height: 1.15; text-align: justify;">${formatInline(line.replace(/^[-*]\s+/, ''))}</li>`;
+      continue;
+    } else if (inList) {
+      html += '</ul>';
+      inList = false;
+    }
+
+    if (!line) {
+      html += '<div style="height: 5pt;"></div>';
+      continue;
+    }
+
+    if (line.startsWith('# ')) {
+      html += `<h1 style="font-family: ${fontCss}; color: #000000; font-size: 16pt; font-weight: bold; text-transform: uppercase; text-align: center; margin: 12pt 0 8pt 0; border-bottom: 1.5pt solid #000000; padding-bottom: 5pt; line-height: 1.15;">${formatInline(line.substring(2))}</h1>`;
+    } else if (line.startsWith('## ')) {
+      html += `<h2 style="font-family: ${fontCss}; color: #000000; font-size: 14pt; font-weight: bold; text-transform: uppercase; margin: 14pt 0 6pt 0; border-bottom: 1pt solid #0f172a; padding-bottom: 3pt; line-height: 1.15;">${formatInline(line.substring(3))}</h2>`;
+    } else if (line.startsWith('### ')) {
+      html += `<h3 style="font-family: ${fontCss}; color: #000000; font-size: 12pt; font-weight: bold; margin: 10pt 0 4pt 0; background-color: #f8fafc; padding: 4pt 8pt; border-left: 2.5pt solid #1e293b; line-height: 1.15;">${formatInline(line.substring(4))}</h3>`;
+    } else {
+      html += `<p style="margin: 4pt 0; line-height: 1.15; font-size: 12pt; font-family: ${fontCss}; color: #000000; text-align: justify;">${formatInline(line)}</p>`;
+    }
+  }
+
+  flushQuote();
+  if (inTable) html += '</table>';
+  if (inList) html += '</ul>';
+
+  return html;
+}
+
+function buildModulAjarCoverHtml(meta: ModulAjarExportMetadata): string {
+  const fontCss = "'Times New Roman', Times, Georgia, serif";
+  const logoHtml = meta.schoolLogoDataUrl
+    ? `<img src="${meta.schoolLogoDataUrl}" width="88" height="88" style="object-fit: contain; display: block; margin: 0 auto 14pt auto;" />`
+    : `<div style="width: 78pt; height: 78pt; margin: 0 auto 14pt auto; border: 1.5pt solid #334155; border-radius: 50%; text-align: center; line-height: 76pt; font-size: 11pt; font-weight: bold; color: #334155; font-family: ${fontCss};">LOGO SEKOLAH</div>`;
+
+  return `
+    <div style="text-align: center; padding: 24pt 10pt 16pt 10pt; font-family: ${fontCss}; color: #000000; line-height: 1.15;">
+      ${logoHtml}
+      <div style="font-size: 16pt; font-weight: bold; text-transform: uppercase; letter-spacing: 0.5pt; margin-bottom: 8pt;">
+        MODUL AJAR PEMBELAJARAN MENDALAM
+      </div>
+      <div style="font-size: 12pt; font-style: italic; color: #334155; margin-bottom: 22pt;">
+        Berlandaskan Capaian Pembelajaran Keputusan Kepala BSKAP No. 046 Tahun 2025
+      </div>
+      <div style="border: 1pt solid #334155; background-color: #f8fafc; padding: 14pt 16pt; margin: 0 auto 28pt auto; width: 92%; text-align: left;">
+        <div style="font-size: 14pt; font-weight: bold; text-align: center; margin-bottom: 10pt; text-transform: uppercase;">
+          ${escapeHtml(meta.topic)}
+        </div>
+        <table style="width: 100%; border-collapse: collapse; font-family: ${fontCss}; font-size: 12pt; line-height: 1.15;">
+          <tr>
+            <td style="width: 34%; padding: 4pt 6pt; font-weight: bold; border: none;">Mata Pelajaran</td>
+            <td style="padding: 4pt 6pt; border: none;">: ${escapeHtml(meta.subject)}</td>
+          </tr>
+          <tr>
+            <td style="padding: 4pt 6pt; font-weight: bold; border: none;">Jenjang / Kelas</td>
+            <td style="padding: 4pt 6pt; border: none;">: ${escapeHtml(meta.gradeClass)}</td>
+          </tr>
+          <tr>
+            <td style="padding: 4pt 6pt; font-weight: bold; border: none;">Fase</td>
+            <td style="padding: 4pt 6pt; border: none;">: ${escapeHtml(meta.phaseLabel)}</td>
+          </tr>
+          <tr>
+            <td style="padding: 4pt 6pt; font-weight: bold; border: none;">Semester</td>
+            <td style="padding: 4pt 6pt; border: none;">: ${escapeHtml(meta.semester)}</td>
+          </tr>
+        </table>
+      </div>
+      <div style="margin-top: 60pt; border-top: 1pt solid #64748b; padding-top: 16pt; font-size: 12pt; line-height: 1.3;">
+        <div><b>Penyusun:</b> ${escapeHtml(meta.authorName || 'Guru Mata Pelajaran')}</div>
+        <div style="font-size: 14pt; font-weight: bold; text-transform: uppercase; margin-top: 6pt;">
+          ${escapeHtml(meta.schoolName || 'SATUAN PENDIDIKAN')}
+        </div>
+        <div style="margin-top: 4pt;"><b>Tahun Ajaran ${escapeHtml(meta.academicYear || '2026/2027')}</b></div>
+      </div>
+    </div>
+    ${WORD_PAGE_BREAK}
+  `;
+}
+
+export function buildModulAjarWordBodyHtml(
+  content: string,
+  meta: ModulAjarExportMetadata
+): string {
+  const fontCss = "'Times New Roman', Times, Georgia, serif";
+  const coverHtml = buildModulAjarCoverHtml(meta);
+  const parsedBody = markdownToModulWordHtml(content);
+  const signatureHtml = `
+    <table style="width: 100%; margin-top: 24pt; border-collapse: collapse; font-family: ${fontCss}; font-size: 12pt; line-height: 1.15;">
+      <tr>
+        <td style="width: 50%; text-align: center; border: none; vertical-align: top;">
+          Mengetahui,<br/>Kepala ${escapeHtml(meta.schoolName || 'Satuan Pendidikan')}<br/><br/><br/><br/>
+          <b>( ____________________________ )</b><br/>NIP. ........................................
+        </td>
+        <td style="width: 50%; text-align: center; border: none; vertical-align: top;">
+          Guru Mata Pelajaran / Penyusun,<br/><br/><br/><br/><br/>
+          <b>( ${escapeHtml(meta.authorName || '____________________________')} )</b><br/>NIP. ........................................
+        </td>
+      </tr>
+    </table>
+  `;
+  return `${coverHtml}<div class="modul-body">${parsedBody}</div>${signatureHtml}`;
+}
+
+export function exportModulAjarToWordDoc(
+  filename: string,
+  content: string,
+  meta: ModulAjarExportMetadata
+): void {
+  const fontCss = "'Times New Roman', Times, Georgia, serif";
+  const bodyInnerHtml = buildModulAjarWordBodyHtml(content, meta);
+  const wordDocumentHtml = `<html xmlns:o='urn:schemas-microsoft-com:office:office' xmlns:w='urn:schemas-microsoft-com:office:word' xmlns='http://www.w3.org/TR/REC-html40'>
+<head>
+  <meta charset="utf-8">
+  <title>Modul Ajar Pembelajaran Mendalam - ${escapeHtml(meta.topic)}</title>
+  <style>
+    @page Section1 {
+      size: 595.3pt 841.9pt; /* A4 Portrait */
+      margin: 25mm 20mm 20mm 30mm; /* Atas 2.5cm, Kanan 2cm, Bawah 2cm, Kiri 3cm */
+      mso-header-margin: 12mm;
+      mso-footer-margin: 12mm;
+      mso-paper-source: 0;
+    }
+    div.Section1 { page: Section1; }
+    body {
+      font-family: ${fontCss};
+      font-size: 12pt;
+      color: #000000;
+      background-color: #ffffff;
+      line-height: 1.15;
+    }
+    table {
+      font-family: ${fontCss};
+      border-collapse: collapse;
+      line-height: 1.15;
+    }
+    p, div, li, td, th {
+      font-family: ${fontCss};
+      line-height: 1.15;
+    }
+  </style>
+</head>
+<body bgcolor="#ffffff">
+  <div class="Section1">
+    ${bodyInnerHtml}
+  </div>
+</body>
+</html>`;
+
+  const blob = new Blob(['\ufeff' + wordDocumentHtml], {
+    type: 'application/msword;charset=utf-8',
+  });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `${filename.replace(/[/\\?%*:|"<>]/g, '-')}.doc`;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+}
+
+export async function copyModulAjarForWord(
+  content: string,
+  meta: ModulAjarExportMetadata
+): Promise<boolean> {
+  const fontCss = "'Times New Roman', Times, Georgia, serif";
+  const bodyHtml = buildModulAjarWordBodyHtml(content, meta);
+  const fullHtml = `<div style="font-family: ${fontCss}; font-size: 12pt; color: #000000; background-color: #ffffff; line-height: 1.15;">${bodyHtml}</div>`;
+  const plainText = [
+    'MODUL AJAR PEMBELAJARAN MENDALAM',
+    `${meta.topic}`,
+    `Mata Pelajaran: ${meta.subject} | Jenjang/Kelas: ${meta.gradeClass} | Fase: ${meta.phaseLabel}`,
+    `Penyusun: ${meta.authorName} | Satuan Pendidikan: ${meta.schoolName} | Tahun Ajaran: ${meta.academicYear}`,
+    '',
+    '====================================================',
+    '',
+    content,
+  ].join('\n');
+
+  try {
+    if (typeof ClipboardItem !== 'undefined' && navigator.clipboard?.write) {
+      await navigator.clipboard.write([
+        new ClipboardItem({
+          'text/html': new Blob([fullHtml], { type: 'text/html' }),
+          'text/plain': new Blob([plainText], { type: 'text/plain' }),
+        }),
+      ]);
+      return true;
+    }
+  } catch {}
+
+  try {
+    await navigator.clipboard.writeText(plainText);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 

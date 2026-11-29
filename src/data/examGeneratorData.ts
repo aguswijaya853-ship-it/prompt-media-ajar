@@ -1797,23 +1797,25 @@ export function buildFullExamPrompt(config: ExamGeneratorConfig): string {
 
   const layoutModeInstruction =
     config.sheetLayoutMode === 'illustrated-lks'
-      ? `Lembar Soal Bergambar Ilustratif A4 (Gaya LKS / Canva Edukasi 2 Kolom seperti contoh foto — dilengkapi Kop Sekolah + Kotak Identitas Peserta Didik di kanan atas, badge warna per jenis soal, stimulus gambar/diagram di dalam butir soal, dan kotak motivasi "Selamat Mengerjakan!")`
-      : `Naskah Ujian Formal Sekolah A4 Siap Cetak (Hitam-Putih Rapi & Terstruktur)`;
+      ? `Lembar Soal Bergambar Ilustratif A4 (Gaya LKS / Canva Edukasi — dilengkapi Kop Sekolah, Identitas Siswa, Petunjuk Pengerjaan, Kisi-Kisi, stimulus gambar/diagram di dalam butir soal, dan kotak motivasi)`
+      : `Naskah Soal SAS Standar Sekolah Resmi — Kertas A4, Margin Standar (2 cm), Font Times New Roman 12pt, Spasi 1,15 (Hitam-Putih Formal, Rapi, Siap Cetak & Siap Diperbanyak)`;
 
   const multiSheetInstruction =
     totalQuestions > 8
-      ? `Karena jumlah soal banyak (${totalQuestions} butir), WAJIB dibagi rapi menjadi **${sheetPrompts.length} Lembar A4 terpisah** (\`=== LEMBAR 1 ===\`, \`=== LEMBAR 2 ===\`, dst.) agar tulisan besar, tidak menumpuk, dan nyaman dicetak langsung.`
-      : `Susun tata letak proporsional pas pada ukuran kertas A4 siap cetak.`;
+      ? `Karena jumlah soal banyak (${totalQuestions} butir), bagi rapi sesuai ukuran kertas A4 menjadi **${sheetPrompts.length} lembar** dengan nomor urut 1 s.d. ${totalQuestions} yang utuh dan tidak meloncat, serta **Kunci Jawaban WAJIB ditempatkan pada halaman terpisah**.`
+      : `Susun tata letak proporsional pas pada ukuran kertas A4 siap cetak dengan nomor urut benar (1 s.d. ${totalQuestions}) dan Kunci Jawaban di halaman terpisah.`;
 
-  return `Anda adalah Pakar Asesmen Pendidikan Indonesia, Penulis Soal Standar TKA / ANBK / Kurikulum Nasional, sekaligus Desainer Dokumen Workbook A4 Siap Cetak & Download untuk ${config.targetAI.toUpperCase()}.
+  return `Anda adalah Pakar Asesmen Pendidikan Indonesia, Penulis Soal Standar SAS / TKA / ANBK / Kurikulum Nasional, sekaligus Penyusun Naskah Ujian Resmi Sekolah A4 Siap Cetak & Download untuk ${config.targetAI.toUpperCase()}.
 
 TUGAS UTAMA:
-SUSUNKAN DOKUMEN WORDBOOK A4 LENGKAP, RAPI, DETAIL MENYELURUH, DAN SIAP CETAK LANGSUNG / DOWNLOAD beserta KISI-KISI, STIMULUS GAMBAR VISUAL sesuai gaya desain pilihan guru, PROMPT HASIL JADI LEMBAR SOAL BERGAMBAR A4 (multi-lembar bila soal banyak), serta KUNCI JAWABAN & PEMBAHASAN LANGKAH DEMI LANGKAH YANG MENDALAM!
+SUSUNKAN NASKAH SOAL SAS STANDAR SEKOLAH YANG RAPI, DETAIL MENYELURUH, DAN SIAP CETAK LANGSUNG / DOWNLOAD (.docx / PDF / cetak langsung)!
 
-[KETENTUAN TATA LETAK & MULTI-LEMBAR A4]
+[KETENTUAN TIPOGRAFI, KERTAS A4 & TATA LETAK BAKU SAS]
+- Ukuran Kertas & Margin : Kertas **A4 Portrait (210 × 297 mm)**, **margin standar (20 mm / 2 cm)**
+- Font & Spasi : **Times New Roman ukuran 12pt**, **spasi baris 1,15** (tabel isi boleh 11pt agar rapi)
 - Mode Tampilan Lembar Soal : ${layoutModeInstruction}
-- Aturan Pembagian Halaman : ${multiSheetInstruction}
-- Jika dijalankan pada AI yang mendukung Artifacts/Canvas/HTML-SVG (seperti Claude AI / ChatGPT / Gemini Canvas), render sekaligus sebagai **Dokumen Workbook A4 Siap Cetak (.html/.docx/PDF)** dengan pemisah halaman antar lembar agar bisa langsung dicetak oleh guru.
+- Aturan Penomoran & Halaman : ${multiSheetInstruction}
+- Jika dijalankan pada AI yang mendukung Artifacts/Canvas/HTML-SVG (seperti Claude AI / ChatGPT / Gemini Canvas), render sekaligus sebagai **Dokumen Wordbook A4 Siap Cetak (.html/.docx/PDF)** dengan Times New Roman 12pt, spasi 1,15, serta halaman Kunci Jawaban terpisah.
 
 [IDENTITAS & KURIKULUM]
 - Kurikulum Acuan : ${curr.descTitle} (${curr.tags.join(', ')})
@@ -1828,7 +1830,7 @@ SUSUNKAN DOKUMEN WORDBOOK A4 LENGKAP, RAPI, DETAIL MENYELURUH, DAN SIAP CETAK LA
 [KONFIGURASI SOAL & ASESMEN]
 - Jenis Asesmen : ${config.assessmentType}
 - Pendekatan Soal : ${config.approach}
-- Jumlah Total Butir Soal : TEPAT ${totalQuestions} Butir Soal
+- Jumlah Total Butir Soal : TEPAT ${totalQuestions} Butir Soal (berurutan 1 s.d. ${totalQuestions})
 - Sebaran Bentuk Soal :
   * ${typeBreakdown.join('\n  * ')}
 - Jumlah Opsi Pilihan Ganda : ${config.pgOptionsCount} Opsi (${config.pgOptionsCount === 3 ? 'A, B, C' : config.pgOptionsCount === 4 ? 'A, B, C, D' : 'A, B, C, D, E'})
@@ -1851,17 +1853,22 @@ SUSUNKAN DOKUMEN WORDBOOK A4 LENGKAP, RAPI, DETAIL MENYELURUH, DAN SIAP CETAK LA
 - Gaya Desain Gambar Terpilih : ${styleObj.index}. ${styleObj.label}
 - Arahan Gaya Visual Wajib : ${styleObj.promptDirective}${refBlock}
 
-[STRUKTUR OUTPUT WAJIB — RAPI, DETAIL MENYELURUH & SIAP CETAK]
-1. **Header / Kop Naskah Workbook A4 & Kotak Identitas Peserta Didik**:
-   - Kop resmi: ${config.kopSoal?.institutionLine1 || ''}, ${config.kopSoal?.institutionLine2 || ''}, ${config.schoolName.trim() || 'Nama Sekolah'}, ${config.kopSoal?.schoolAddress || ''}, Judul: ${config.kopSoal?.examHeaderTitle || config.assessmentType}, Tahun Ajaran ${config.kopSoal?.academicYear || '2026/2027'}, Waktu ${config.kopSoal?.durationText || '90 Menit'}, Mapel ${config.subject}, Kelas ${config.gradeLabel}, Guru ${config.teacherName.trim() || '-'}, serta kotak Identitas Peserta Didik (Nama, Kelas, No. Absen, Tanggal, Skor/Nilai).
+[SUSUNAN BERURUTAN WAJIB NASKAH SAS STANDAR SEKOLAH]
+Susun dokumen secara berurutan tepat mengikuti alur berikut:
+1. **Kop Sekolah**:
+   - ${config.kopSoal?.institutionLine1 || ''}, ${config.kopSoal?.institutionLine2 || ''}, ${config.schoolName.trim() || 'Nama Sekolah'}, ${config.kopSoal?.schoolAddress || ''}, garis ganda resmi, Judul: ${config.kopSoal?.examHeaderTitle || config.assessmentType}, Tahun Ajaran ${config.kopSoal?.academicYear || '2026/2027'}, Mapel ${config.subject}, Kelas ${config.gradeLabel}, Waktu ${config.kopSoal?.durationText || '90 Menit'}.
+2. **Identitas Siswa**:
+   - Kotak/tabel rapi berisi: Nama Peserta Didik, Kelas / No. Absen, Hari / Tanggal, dan kolom Nilai / Paraf.
+3. **Petunjuk Pengerjaan**:
+   - Daftar singkat bernomor (1–4) standar ujian sekolah: berdoa, mengisi identitas, memeriksa kelengkapan jumlah & cetakan soal, serta mendahulukan soal yang dianggap mudah dan mengerjakan secara jujur/teliti.
 ${
   config.includeKisiKisi
-    ? `2. **Tabel Kisi-Kisi Penyusunan Soal Lengkap (Detail)**:
-   - Format tabel Markdown rapi: \`No Soal | Tujuan Pembelajaran / Indikator | Materi Pokok | Bentuk Soal | Level Kognitif | Tingkat Kesulitan | Gaya Desain & Jenis Stimulus Visual\`.`
+    ? `4. **Kisi-Kisi Penyusunan Soal (Lengkap No. 1 s.d. ${totalQuestions})**:
+   - Format tabel rapi berurutan nomor 1 s.d. ${totalQuestions}: \`No | Tujuan Pembelajaran / Indikator | Materi Pokok | Bentuk Soal | Level Kognitif | Tingkat Kesulitan | Bobot | Stimulus Visual\`.`
     : ''
 }
-3. **Naskah Soal Workbook A4 Lengkap TEPAT ${totalQuestions} Butir (Bagi menjadi ${sheetPrompts.length} Lembar A4)**:
-   - Susun nomor 1 s.d. ${totalQuestions} secara utuh (DILARANG menyingkat atau menulis "dst.") dengan kalimat soal kontekstual, opsi jawaban lengkap yang masuk akal dan mengecoh secara ilmiah.
+5. **Naskah Soal (Nomor Urut 1 s.d. ${totalQuestions} Berurutan)**:
+   - Kelompokkan dengan angka Romawi (I, II, III...) sesuai bentuk soal dengan **nomor butir berurutan utuh 1 s.d. ${totalQuestions}** (DILARANG menyingkat atau menulis "dst."), opsi jawaban tersusun rapi (A, B, C, D/E), spasi 1,15, font Times New Roman 12pt.
    - ${
      config.includeDynamicImages
        ? `Untuk setiap soal bergambar/diagram/peta konsep (total ${Math.max(totalVisualSoal, 1)} soal visual), tampilkan blok **[STIMULUS GAMBAR — Gaya: ${styleObj.label}]** berisi deskripsi visual rinci + data gambar yang diamati siswa.`
@@ -1869,21 +1876,22 @@ ${
    }
 ${
   config.includeAnswerKey
-    ? `4. **Kunci Jawaban & Pembahasan Detail Menyeluruh (Halaman Guru Terpisah)**:
-   - Sajikan **Tabel Rekap Kunci Jawaban Cepat** (Nomor 1 s.d. ${totalQuestions}, Bentuk Soal, Kunci, Bobot Skor).
-   - Sajikan **Pembahasan Menyeluruh Per Nomor** yang mencakup: (a) Kunci Jawaban Benar, (b) Konsep Inti & Rumus/Dalil Acuan, (c) Langkah Analisis Penyelesaian dari awal hingga akhir, dan (d) Alasan mengapa opsi pengecoh lainnya salah (untuk PG).`
-    : ''
-}
-${
-  config.includeDynamicImages
-    ? `5. **Prompt Hasil Jadi Lembar Soal Bergambar A4 (${sheetPrompts.length} Lembar — Gaya LKS/Canva seperti Contoh Foto)** & **Prompt Gambar Stimulus Per Butir**:
-   - Sertakan prompt visual jadi untuk masing-masing lembar (${sheetPrompts.map((s) => `Lembar ${s.sheetNumber}: ${s.questionRangeLabel}`).join('; ')}) dengan gaya "${styleObj.label}".`
+    ? `6. **Kunci Jawaban & Pembahasan Detail (WAJIB DI HALAMAN TERPISAH)**:
+   - Pisahkan dengan pemisah halaman baru (\`---PAGEBREAK---\`) agar tidak tercetak menyatu dengan lembar soal siswa.
+   - Sajikan **Tabel Rekap Kunci Jawaban Cepat** (No. 1 s.d. ${totalQuestions}, Bentuk Soal, Kunci, Bobot Skor).
+   - Sajikan **Pembahasan Menyeluruh Per Nomor** (No. 1 s.d. ${totalQuestions}) mencakup: Kunci Jawaban Benar, Konsep Inti, Langkah Analisis Penyelesaian, dan Catatan Pengecoh.`
     : ''
 }
 ${
   config.includeScoringRubric
-    ? `6. **Pedoman Penskoran, Rumus Nilai Akhir & KKTP**:
-   - Sertakan bobot skor per bentuk soal, rubrik penilaian uraian/praktik lengkap dengan deskriptor skor, rumus nilai akhir skala 0–100, serta kriteria ketuntasan KKTP.`
+    ? `7. **Pedoman Penskoran, Rumus Nilai Akhir & KKTP (Menyatu di Bagian Kunci Jawaban)**:
+   - Sertakan bobot skor per bentuk soal, rubrik penilaian uraian, rumus nilai akhir skala 0–100, serta kriteria ketuntasan KKTP.`
+    : ''
+}
+${
+  config.includeDynamicImages
+    ? `8. **Prompt Hasil Jadi Lembar Soal Bergambar A4 (${sheetPrompts.length} Lembar)** & **Prompt Gambar Stimulus Per Butir**:
+   - Sertakan prompt visual jadi untuk masing-masing lembar (${sheetPrompts.map((s) => `Lembar ${s.sheetNumber}: ${s.questionRangeLabel}`).join('; ')}) dengan gaya "${styleObj.label}".`
     : ''
 }`;
 }

@@ -1,14 +1,23 @@
 import React, { useState } from 'react';
-import { TargetAI, EducationLevel, AppTheme } from '../types';
+import {
+  TargetAI,
+  EducationLevel,
+  AppTheme,
+  DocumentFontFamily,
+  DOCUMENT_FONT_OPTIONS,
+  getDocumentFontOption,
+} from '../types';
 import { EDUCATION_LEVELS } from '../data/mediaTypes';
 import { APP_THEMES } from '../data/themes';
-import { Settings, Save, Trash2, Check, Cpu, BookOpen, Palette, Sparkles } from 'lucide-react';
+import { Settings, Save, Trash2, Check, Cpu, BookOpen, Palette, Type } from 'lucide-react';
 
 interface SettingsViewProps {
   defaultAI: TargetAI;
   onUpdateDefaultAI: (ai: TargetAI) => void;
   defaultLevel: EducationLevel;
   onUpdateDefaultLevel: (level: EducationLevel) => void;
+  documentFont: DocumentFontFamily;
+  onUpdateDocumentFont: (font: DocumentFontFamily) => void;
   currentTheme: AppTheme;
   onUpdateTheme: (theme: AppTheme) => void;
   onClearFavorites: () => void;
@@ -20,6 +29,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onUpdateDefaultAI,
   defaultLevel,
   onUpdateDefaultLevel,
+  documentFont,
+  onUpdateDocumentFont,
   currentTheme,
   onUpdateTheme,
   onClearFavorites,
@@ -114,6 +125,76 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     style={{ backgroundColor: thm.secondaryHex }}
                   />
                 </div>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Card: Variasi Font Dokumen Naskah SAS, Modul Ajar, Word & PDF A4 */}
+      <div className="bg-white rounded-2xl p-6 border border-slate-200 shadow-xs space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <label className="text-sm font-extrabold text-slate-800 flex items-center gap-2">
+            <Type className="w-4 h-4 text-emerald-600" style={{ color: activeThemeConfig.primaryHex }} />
+            <span>Variasi Font Dokumen Naskah &amp; Ekspor A4:</span>
+          </label>
+          <span className="text-xs font-bold px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-700">
+            Aktif: {getDocumentFontOption(documentFont).shortName} 12pt
+          </span>
+        </div>
+
+        <p className="text-xs text-slate-600 leading-relaxed">
+          Pilih jenis huruf standar untuk tampilan Pratinjau A4, cetak langsung, ekspor Microsoft Word (.doc), Salin Rapi ke Word, File HTML Siap Cetak, dan PDF A4 (ukuran 12pt, spasi baris 1,15).
+        </p>
+
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          {DOCUMENT_FONT_OPTIONS.map((opt) => {
+            const isSelected = documentFont === opt.id;
+            return (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => onUpdateDocumentFont(opt.id)}
+                className={`p-3.5 rounded-2xl border text-left transition-all flex flex-col justify-between gap-2.5 ${
+                  isSelected
+                    ? 'border-slate-900 bg-slate-50 shadow-sm ring-2 ring-slate-900/15'
+                    : 'border-slate-200 bg-white hover:bg-slate-50 hover:border-slate-300'
+                }`}
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <div
+                      className="text-sm font-bold text-slate-900"
+                      style={{ fontFamily: opt.cssStack }}
+                    >
+                      {opt.shortName}
+                    </div>
+                    <div className="text-[10.5px] font-semibold text-slate-500 mt-0.5">
+                      {opt.id === 'times-new-roman' ? 'Default Naskah SAS' : 'Alternatif Rapi'}
+                    </div>
+                  </div>
+                  <span
+                    className={`w-5 h-5 rounded-full border-2 flex items-center justify-center shrink-0 ${
+                      isSelected
+                        ? 'border-slate-900 bg-slate-900 text-white'
+                        : 'border-slate-300 bg-white'
+                    }`}
+                  >
+                    {isSelected && <Check className="w-3 h-3 stroke-[3]" />}
+                  </span>
+                </div>
+
+                <div
+                  className="rounded-xl border border-slate-200 bg-white px-2.5 py-2 text-[11px] leading-[1.15] text-slate-800"
+                  style={{ fontFamily: opt.cssStack }}
+                >
+                  <div className="font-bold">1. Contoh Naskah Soal A4</div>
+                  <div className="mt-0.5">Peserta didik menganalisis data dengan cermat (12pt · Spasi 1,15).</div>
+                </div>
+
+                <p className="text-[10.5px] text-slate-500 leading-snug">
+                  {opt.description}
+                </p>
               </button>
             );
           })}
