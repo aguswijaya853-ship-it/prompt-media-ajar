@@ -23,6 +23,7 @@ export interface ExportMetadata {
   categoryTitle?: string;
   targetAI?: string;
   kopSoal?: ExportKopMetadata;
+  customQuestionImages?: Record<number, string>;
 }
 
 /**
@@ -119,7 +120,21 @@ export function exportToWordDoc(
   content: string,
   metadata: ExportMetadata
 ): void {
-  const parsedContent = markdownToWordHtml(content);
+  let parsedContent = markdownToWordHtml(content);
+
+  // Inject uploaded custom question images directly into matching question blocks in Word (.doc)
+  if (metadata.customQuestionImages && Object.keys(metadata.customQuestionImages).length > 0) {
+    for (const [qNumStr, dataUrl] of Object.entries(metadata.customQuestionImages)) {
+      if (!dataUrl) continue;
+      const imgBlock = `<div style="margin: 8px 0; text-align: left;"><img src="${dataUrl}" width="320" style="max-width: 100%; height: auto; border: 1px solid #cbd5e1; border-radius: 6px;" /></div>`;
+      const qRegex = new RegExp(`(<b>Soal\\s+${qNumStr}\\.[^<]*<\\/b>[^<]*(?:<br\\/>)?)`, 'i');
+      if (qRegex.test(parsedContent)) {
+        parsedContent = parsedContent.replace(qRegex, `$1${imgBlock}`);
+      } else {
+        parsedContent += `<p style="font-size:10pt;font-weight:bold;">Lampiran Gambar Soal #${qNumStr}:</p>${imgBlock}`;
+      }
+    }
+  }
 
   const wordDocumentHtml = `
 <html xmlns:o='urn:schemas-microsoft-com:office:office' xmlns:w='urn:schemas-microsoft-com:office:word' xmlns='http://www.w3.org/TR/REC-html40'>
@@ -621,6 +636,27 @@ export async function exportToPdf(
   filename: string
 ): Promise<void> {
   const prevTransform = element.style.transform;
+  const prevDisplay = element.style.display;
+  const prevPosition = element.style.position;
+  const prevLeft = element.style.left;
+  const prevTop = element.style.top;
+  const prevWidth = element.style.width;
+  const prevBackground = element.style.background;
+  const prevZIndex = element.style.zIndex;
+
+  const isInitiallyHidden =
+    typeof window !== 'undefined' && window.getComputedStyle(element).display === 'none';
+
+  if (isInitiallyHidden) {
+    element.style.display = 'block';
+    element.style.position = 'fixed';
+    element.style.left = '-99999px';
+    element.style.top = '0';
+    element.style.width = '794px';
+    element.style.background = '#ffffff';
+    element.style.zIndex = '-1';
+  }
+
   element.style.transform = 'none';
 
   try {
@@ -690,5 +726,185 @@ export async function exportToPdf(
     pdf.save(`${filename.replace(/[/\\?%*:|"<>]/g, '-')}.pdf`);
   } finally {
     element.style.transform = prevTransform;
+    if (isInitiallyHidden) {
+      element.style.display = prevDisplay;
+      element.style.position = prevPosition;
+      element.style.left = prevLeft;
+      element.style.top = prevTop;
+      element.style.width = prevWidth;
+      element.style.background = prevBackground;
+      element.style.zIndex = prevZIndex;
+    }
   }
 }
+
+/**
+ * 4. Export a self-contained A4 print-ready HTML file (.html) that works 100% natively
+ * outside any iframe sandbox (mobile & desktop browsers can open and print directly to any printer).
+ */
+export function exportToPrintHtml(
+  element: HTMLElement,
+  filename: string,
+  docTitle = 'Naskah Soal Siap Cetak A4'
+): void {
+  const rootVars = collectRootCssVariables();
+  const sanitizedCssChunks: string[] = [];
+
+  for (const sheet of Array.from(document.styleSheets)) {
+    let rules: CSSRuleList | undefined;
+    try {
+      rules = sheet.cssRules;
+    } catch {
+      continue;
+    }
+    if (!rules) continue;
+    const chunk = Array.from(rules)
+      .map((r) => r.cssText)
+      .join('\n');
+    sanitizedCssChunks.push(replaceBalancedColorFunctions(chunk, rootVars));
+  }
+
+  const clone = element.cloneNode(true) as HTMLElement;
+  clone
+    .querySelectorAll('.print\\:hidden, [data-html2canvas-ignore="true"]')
+    .forEach((node) => node.remove());
+  clone.classList.remove('hidden', 'print:block');
+
+  const safeTitle = docTitle.replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  const htmlDoc = `<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>${safeTitle}</title>
+  <style>
+    ${sanitizedCssChunks.join('\n')}
+    body {
+      margin: 0;
+      padding: 16px;
+      background: #e2e8f0;
+      font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+      color: #0f172a;
+    }
+    .standalone-print-bar {
+      max-width: 210mm;
+      margin: 0 auto 14px auto;
+      background: #0f172a;
+      color: #ffffff;
+      padding: 10px 16px;
+      border-radius: 12px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+    .standalone-print-btn {
+      background: #10b981;
+      color: #ffffff;
+      border: none;
+      padding: 8px 16px;
+      border-radius: 8px;
+      font-weight: 800;
+      font-size: 13px;
+      cursor: pointer;
+    }
+    .standalone-sheet-wrap {
+      max-width: 210mm;
+      margin: 0 auto;
+    }
+    .a4-print-page {
+      background: #ffffff;
+      padding: 14mm;
+      margin-bottom: 14px;
+      border-radius: 8px;
+      box-shadow: 0 4px 20px rgba(15, 23, 42, 0.12);
+    }
+    @media print {
+      @page { size: A4 portrait; margin: 10mm; }
+      body { background: #ffffff !important; padding: 0 !important; }
+      .standalone-print-bar { display: none !important; }
+      .standalone-sheet-wrap { max-width: 100% !important; margin: 0 !important; }
+      .a4-print-page {
+        box-shadow: none !important;
+        border: none !important;
+        padding: 0 !important;
+        margin: 0 !important;
+      }
+      .a4-print-page + .a4-print-page {
+        break-before: page !important;
+        page-break-before: always !important;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div class="standalone-print-bar">
+    <div>
+      <div style="font-weight:800;font-size:13px;">${safeTitle}</div>
+      <div style="font-size:11px;color:#cbd5e1;">File A4 Siap Cetak — Klik tombol Cetak Sekarang atau Ctrl+P</div>
+    </div>
+    <button class="standalone-print-btn" onclick="window.print()">Cetak Sekarang (A4)</button>
+  </div>
+  <div class="standalone-sheet-wrap">
+    ${clone.outerHTML}
+  </div>
+</body>
+</html>`;
+
+  const blob = new Blob([htmlDoc], { type: 'text/html;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `${filename.replace(/[/\\?%*:|"<>]/g, '-')}-Siap-Cetak.html`;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+}
+
+/**
+ * 5. Triggers native browser print and reliably detects whether the host iframe/WebView
+ * silently blocked window.print() (e.g., sandbox missing allow-modals), invoking fallback handler.
+ */
+export function triggerNativePrintWithFallback(onPrintBlocked: () => void): void {
+  let didOpenPrint = false;
+
+  const markOpened = () => {
+    didOpenPrint = true;
+  };
+
+  window.addEventListener('beforeprint', markOpened, { once: true });
+
+  const mediaQuery =
+    typeof window.matchMedia === 'function' ? window.matchMedia('print') : null;
+  const mqListener = (e: MediaQueryListEvent) => {
+    if (e.matches) didOpenPrint = true;
+  };
+  if (mediaQuery && typeof mediaQuery.addEventListener === 'function') {
+    mediaQuery.addEventListener('change', mqListener);
+  }
+
+  try {
+    window.focus();
+    window.print();
+  } catch {
+    window.removeEventListener('beforeprint', markOpened);
+    if (mediaQuery && typeof mediaQuery.removeEventListener === 'function') {
+      mediaQuery.removeEventListener('change', mqListener);
+    }
+    onPrintBlocked();
+    return;
+  }
+
+  window.setTimeout(() => {
+    window.removeEventListener('beforeprint', markOpened);
+    if (mediaQuery && typeof mediaQuery.removeEventListener === 'function') {
+      mediaQuery.removeEventListener('change', mqListener);
+    }
+    if (!didOpenPrint) {
+      onPrintBlocked();
+    }
+  }, 450);
+}
+

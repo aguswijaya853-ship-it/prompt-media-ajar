@@ -1,5 +1,5 @@
 import React, { useRef } from 'react';
-import { Download } from 'lucide-react';
+import { Download, Upload, Trash2, ImagePlus } from 'lucide-react';
 import {
   getVisualDesignStyleByLabel,
   VisualDesignStyleOption,
@@ -16,6 +16,9 @@ interface ExamVisualRendererProps {
   gradeLabel: string;
   compact?: boolean;
   showDownload?: boolean;
+  customImageDataUrl?: string;
+  onUploadCustomImage?: (file: File) => void;
+  onRemoveCustomImage?: () => void;
 }
 
 export function getVisualRoleTitle(role: ExamVisualRole): string {
@@ -92,8 +95,12 @@ export const ExamVisualRenderer: React.FC<ExamVisualRendererProps> = ({
   gradeLabel,
   compact = false,
   showDownload = true,
+  customImageDataUrl,
+  onUploadCustomImage,
+  onRemoveCustomImage,
 }) => {
   const svgRef = useRef<SVGSVGElement | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
   const styleObj: VisualDesignStyleOption = getVisualDesignStyleByLabel(designStyleLabel);
   const roleLabel = getVisualRoleTitle(visualRole);
   const shortTopic = topic.length > 42 ? topic.slice(0, 42) + '…' : topic;
@@ -399,62 +406,132 @@ export const ExamVisualRenderer: React.FC<ExamVisualRendererProps> = ({
   return (
     <div
       className={`my-2 rounded-xl border p-2.5 flex ${
-        compact ? 'flex-row items-center gap-3' : 'flex-col sm:flex-row sm:items-center gap-3'
+        compact ? 'flex-col gap-2' : 'flex-col sm:flex-row sm:items-center gap-3'
       }`}
       style={{
-        backgroundColor: isDarkCanvas ? '#f8fafc' : styleObj.bgHex,
-        borderColor: styleObj.borderHex,
+        backgroundColor: customImageDataUrl ? '#ffffff' : isDarkCanvas ? '#f8fafc' : styleObj.bgHex,
+        borderColor: customImageDataUrl ? '#cbd5e1' : styleObj.borderHex,
       }}
     >
-      <div
-        className={`${
-          compact ? 'w-40 h-22' : 'w-full sm:w-56 h-32'
-        } shrink-0 rounded-lg overflow-hidden border shadow-2xs`}
-        style={{ borderColor: styleObj.borderHex, backgroundColor: styleObj.bgHex }}
-      >
-        <svg ref={svgRef} viewBox="0 0 240 135" className="w-full h-full">
-          <rect width="240" height="135" fill={styleObj.bgHex} />
-          {renderStyleDecorations()}
-          {renderRoleContent()}
-        </svg>
-      </div>
+      {customImageDataUrl ? (
+        <div className="w-full rounded-lg overflow-hidden border border-slate-200 bg-white flex items-center justify-center p-1">
+          <img
+            src={customImageDataUrl}
+            alt={`Gambar Stimulus Soal ${questionNumber}`}
+            className={`w-full object-contain rounded ${compact ? 'max-h-44' : 'max-h-56'}`}
+          />
+        </div>
+      ) : (
+        <div
+          className={`${
+            compact ? 'w-full aspect-16/9 max-h-36' : 'w-full sm:w-56 aspect-16/9'
+          } shrink-0 rounded-lg overflow-hidden border shadow-2xs`}
+          style={{ borderColor: styleObj.borderHex, backgroundColor: styleObj.bgHex }}
+        >
+          <svg ref={svgRef} viewBox="0 0 240 135" className="w-full h-full">
+            <rect width="240" height="135" fill={styleObj.bgHex} />
+            {renderStyleDecorations()}
+            {renderRoleContent()}
+          </svg>
+        </div>
+      )}
 
+      {/* Metadata & Upload/Download Controls (hidden when printed or exported) */}
       <div className="min-w-0 flex-1 space-y-1.5">
-        <div className="flex flex-wrap items-center gap-1.5">
-          <span
-            className="px-2 py-0.5 rounded-md text-white text-[10px] font-black"
-            style={{ backgroundColor: styleObj.accentHex === '#fde047' ? '#047857' : styleObj.accentHex }}
+        {!customImageDataUrl && (
+          <>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span
+                className="px-2 py-0.5 rounded-md text-white text-[10px] font-black"
+                style={{
+                  backgroundColor: styleObj.accentHex === '#fde047' ? '#047857' : styleObj.accentHex,
+                }}
+              >
+                {roleLabel}
+              </span>
+              <span className="px-2 py-0.5 rounded-md bg-white border border-slate-200 text-slate-800 text-[10px] font-bold">
+                Gaya #{styleObj.index}
+              </span>
+            </div>
+
+            <div className="text-[11px] font-extrabold text-slate-900 leading-snug">
+              {styleObj.label}
+            </div>
+
+            <p className="text-[10.5px] text-slate-600 leading-snug">
+              Stimulus soal #{questionNumber} ({shortSubject}) topik &ldquo;{shortTopic}&rdquo;.
+            </p>
+          </>
+        )}
+
+        {(showDownload || onUploadCustomImage) && (
+          <div
+            data-html2canvas-ignore="true"
+            className="print:hidden pt-0.5 flex flex-wrap items-center gap-1.5"
           >
-            {roleLabel}
-          </span>
-          <span className="px-2 py-0.5 rounded-md bg-white border border-slate-200 text-slate-800 text-[10px] font-bold">
-            Gaya #{styleObj.index}
-          </span>
-        </div>
+            {onUploadCustomImage && (
+              <>
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept="image/*"
+                  onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    if (f) onUploadCustomImage(f);
+                    e.target.value = '';
+                  }}
+                  className="hidden"
+                />
+                <button
+                  type="button"
+                  onClick={() => fileInputRef.current?.click()}
+                  className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[10.5px] font-extrabold transition ${
+                    customImageDataUrl
+                      ? 'bg-sky-50 hover:bg-sky-100 border border-sky-200 text-sky-900'
+                      : 'bg-indigo-600 hover:bg-indigo-700 text-white shadow-2xs'
+                  }`}
+                >
+                  {customImageDataUrl ? (
+                    <>
+                      <Upload className="w-3 h-3" />
+                      <span>Ganti Gambar</span>
+                    </>
+                  ) : (
+                    <>
+                      <ImagePlus className="w-3 h-3" />
+                      <span>Upload Gambar</span>
+                    </>
+                  )}
+                </button>
+              </>
+            )}
 
-        <div className="text-[11px] font-extrabold text-slate-900">
-          {styleObj.label}
-        </div>
+            {customImageDataUrl && onRemoveCustomImage && (
+              <button
+                type="button"
+                onClick={onRemoveCustomImage}
+                className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 border border-rose-200 text-[10.5px] font-bold text-rose-700 transition"
+              >
+                <Trash2 className="w-3 h-3" />
+                <span>Hapus</span>
+              </button>
+            )}
 
-        <p className="text-[10.5px] text-slate-600 leading-snug">
-          Stimulus soal #{questionNumber} ({subject}) topik &ldquo;{shortTopic}&rdquo;.
-        </p>
-
-        {showDownload && (
-          <div className="pt-0.5">
-            <button
-              type="button"
-              onClick={() =>
-                downloadSvgAsPng(
-                  svgRef.current,
-                  `Gambar-Soal-${questionNumber}-${styleObj.id}`
-                )
-              }
-              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white hover:bg-slate-100 border border-slate-300 text-[10.5px] font-bold text-slate-800 transition"
-            >
-              <Download className="w-3 h-3 text-emerald-600" />
-              <span>Unduh Gambar PNG</span>
-            </button>
+            {showDownload && !customImageDataUrl && (
+              <button
+                type="button"
+                onClick={() =>
+                  downloadSvgAsPng(
+                    svgRef.current,
+                    `Gambar-Soal-${questionNumber}-${styleObj.id}`
+                  )
+                }
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white hover:bg-slate-100 border border-slate-300 text-[10.5px] font-bold text-slate-800 transition"
+              >
+                <Download className="w-3 h-3 text-emerald-600" />
+                <span>Unduh PNG</span>
+              </button>
+            )}
           </div>
         )}
       </div>

@@ -38,7 +38,13 @@ import {
   buildStyledImagePrompt,
   getVisualRoleTitle,
 } from './ExamVisualRenderer';
-import { exportToWordDoc, exportToPdf, exportToImage } from '../utils/exportUtils';
+import {
+  exportToWordDoc,
+  exportToPdf,
+  exportToImage,
+  exportToPrintHtml,
+  triggerNativePrintWithFallback,
+} from '../utils/exportUtils';
 import {
   Zap,
   ChevronUp,
@@ -87,6 +93,8 @@ import {
   ListChecks,
   LayoutGrid,
   BookCheck,
+  FileCode2,
+  ImagePlus,
 } from 'lucide-react';
 
 interface ExamGeneratorViewProps {
@@ -287,6 +295,12 @@ export const ExamGeneratorView: React.FC<ExamGeneratorViewProps> = ({
   const [copiedResult, setCopiedResult] = useState<boolean>(false);
   const [isExporting, setIsExporting] = useState<boolean>(false);
   const [bundlePrintMode, setBundlePrintMode] = useState<'none' | 'soal-kunci'>('none');
+  const [customQuestionImages, setCustomQuestionImages] = useState<Record<number, string>>({});
+  const [pendingUploadQuestionNo, setPendingUploadQuestionNo] = useState<number | null>(null);
+  const [showPrintFallbackModal, setShowPrintFallbackModal] = useState<{
+    visible: boolean;
+    mode: 'active' | 'bundle';
+  }>({ visible: false, mode: 'active' });
 
   const editorTopRef = useRef<HTMLDivElement>(null);
   const outputSectionRef = useRef<HTMLDivElement>(null);
@@ -294,6 +308,8 @@ export const ExamGeneratorView: React.FC<ExamGeneratorViewProps> = ({
   const kisiSheetRef = useRef<HTMLDivElement>(null);
   const kunciSheetRef = useRef<HTMLDivElement>(null);
   const resultDocRef = useRef<HTMLDivElement>(null);
+  const bundlePrintRef = useRef<HTMLDivElement>(null);
+  const questionImageInputRef = useRef<HTMLInputElement>(null);
   const pdfInputRef = useRef<HTMLInputElement>(null);
   const txtInputRef = useRef<HTMLInputElement>(null);
   const logoLeftInputRef = useRef<HTMLInputElement>(null);
@@ -621,6 +637,53 @@ export const ExamGeneratorView: React.FC<ExamGeneratorViewProps> = ({
       img.src = result;
     };
     reader.readAsDataURL(file);
+  };
+
+  const handleUploadQuestionImage = (qNumber: number, file: File) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const result = typeof reader.result === 'string' ? reader.result : '';
+      if (!result) return;
+      if (file.type === 'image/svg+xml') {
+        setCustomQuestionImages((prev) => ({ ...prev, [qNumber]: result }));
+        flashNotice(`Gambar SVG untuk Soal #${qNumber} berhasil dipasang & siap cetak!`);
+        return;
+      }
+      const img = new Image();
+      img.onload = () => {
+        const maxWidth = 900;
+        const maxHeight = 680;
+        const scale = Math.min(
+          1,
+          maxWidth / Math.max(1, img.width),
+          maxHeight / Math.max(1, img.height)
+        );
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.max(1, Math.round(img.width * scale));
+        canvas.height = Math.max(1, Math.round(img.height * scale));
+        const ctx = canvas.getContext('2d');
+        if (ctx) {
+          ctx.fillStyle = '#ffffff';
+          ctx.fillRect(0, 0, canvas.width, canvas.height);
+          ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+          const mime = file.type === 'image/png' ? 'image/png' : 'image/jpeg';
+          const compressed = canvas.toDataURL(mime, 0.9);
+          setCustomQuestionImages((prev) => ({ ...prev, [qNumber]: compressed }));
+          flashNotice(`Gambar untuk Soal #${qNumber} berhasil diunggah & siap cetak!`);
+        }
+      };
+      img.src = result;
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const handleRemoveQuestionImage = (qNumber: number) => {
+    setCustomQuestionImages((prev) => {
+      const next = { ...prev };
+      delete next[qNumber];
+      return next;
+    });
+    flashNotice(`Gambar unggahan pada Soal #${qNumber} dihapus.`);
   };
 
   const handleSubjectChange = (nextSubject: string) => {
@@ -993,6 +1056,7 @@ Format jawaban WAJIB HANYA berupa JSON string array tanpa markdown.`;
         schoolName: pkgCfg.schoolName,
         teacherName: pkgCfg.teacherName,
       },
+      customQuestionImages,
     });
     flashNotice('Paket Guru (Kisi-Kisi, Naskah & Kunci Jawaban .doc) siap diunduh!');
   };
@@ -1543,15 +1607,50 @@ Format jawaban WAJIB HANYA berupa JSON string array tanpa markdown.`;
     if (outputTab === 'naskah') return printSheetRef.current;
     if (outputTab === 'kisi') return kisiSheetRef.current;
     if (outputTab === 'kunci') return kunciSheetRef.current;
-    return resultDocRef.current || printSheetRef.current;
+    if (outputTab === 'result' && generatedOutput && resultDocRef.current) {
+      return resultDocRef.current;
+    }
+    return printSheetRef.current || resultDocRef.current;
   };
 
-  const handleExportPdf = async () => {
+  const handleExportPdf = async (forceBundle = false) => {
+    if (forceBundle && bundlePrintRef.current) {
+      setIsExporting(true);
+      try {
+        await exportToPdf(
+          bundlePrintRef.current,
+          `Paket-Lengkap-Soal-Kunci-${config.subject}-${config.gradeLabel}`
+        );
+        flashNotice('PDF A4 (Soal + Kunci Jawaban) siap diunduh & dicetak!');
+      } finally {
+        setIsExporting(false);
+      }
+      return;
+    }
+
     const target = activeExportElement();
-    if (!target) return;
+    if (!target) {
+      setOutputTab('naskah');
+      setTimeout(async () => {
+        if (!printSheetRef.current) return;
+        setIsExporting(true);
+        try {
+          await exportToPdf(
+            printSheetRef.current,
+            `Workbook-A4-${config.subject}-${config.gradeLabel}`
+          );
+          flashNotice('File PDF A4 siap cetak berhasil diunduh!');
+        } finally {
+          setIsExporting(false);
+        }
+      }, 160);
+      return;
+    }
+
     setIsExporting(true);
     try {
       await exportToPdf(target, `Workbook-A4-${config.subject}-${config.gradeLabel}`);
+      flashNotice('File PDF A4 siap cetak berhasil diunduh!');
     } finally {
       setIsExporting(false);
     }
@@ -1571,13 +1670,52 @@ Format jawaban WAJIB HANYA berupa JSON string array tanpa markdown.`;
         schoolName: config.schoolName,
         teacherName: config.teacherName,
       },
+      customQuestionImages,
     });
     flashNotice('Dokumen Wordbook A4 (.doc) siap diunduh!');
   };
 
+  const handleExportPrintHtml = (forceBundle = false) => {
+    const docTitle = `${config.kopSoal.examHeaderTitle || config.assessmentType} — ${config.subject} (${config.gradeLabel})`;
+    if (forceBundle && bundlePrintRef.current) {
+      exportToPrintHtml(
+        bundlePrintRef.current,
+        `Paket-Soal-Kunci-${config.subject}-${config.gradeLabel}`,
+        `${docTitle} (Soal & Kunci Jawaban)`
+      );
+      flashNotice('File HTML Siap Cetak A4 (Soal + Kunci) diunduh! Buka di browser untuk langsung print.');
+      return;
+    }
+
+    const target = activeExportElement();
+    if (!target) {
+      setOutputTab('naskah');
+      setTimeout(() => {
+        if (!printSheetRef.current) return;
+        exportToPrintHtml(
+          printSheetRef.current,
+          `Naskah-A4-${config.subject}-${config.gradeLabel}`,
+          docTitle
+        );
+        flashNotice('File HTML Siap Cetak A4 diunduh! Buka file lalu klik "Cetak Sekarang (A4)".');
+      }, 160);
+      return;
+    }
+
+    exportToPrintHtml(
+      target,
+      `Naskah-A4-${config.subject}-${config.gradeLabel}`,
+      docTitle
+    );
+    flashNotice('File HTML Siap Cetak A4 diunduh! Buka file lalu klik "Cetak Sekarang (A4)".');
+  };
+
   const handleExportImage = async () => {
     const target = activeExportElement();
-    if (!target) return;
+    if (!target) {
+      flashNotice('Buka tab Naskah A4, Kisi-Kisi, atau Kunci Jawaban terlebih dahulu.');
+      return;
+    }
     setIsExporting(true);
     try {
       await exportToImage(target, `Workbook-${config.subject}-${config.gradeLabel}`, 'png');
@@ -1596,22 +1734,31 @@ Format jawaban WAJIB HANYA berupa JSON string array tanpa markdown.`;
       setOutputTab('naskah');
     }
 
-    flashNotice(`Menyiapkan cetak langsung (${shouldSwitchToNaskah ? naskahPages.length : outputTab === 'naskah' ? naskahPages.length : outputTab === 'kisi' ? kisiPages.length : outputTab === 'kunci' ? kunciPages.length : 1} lembar A4)...`);
+    const totalPagesToPrint = shouldSwitchToNaskah
+      ? naskahPages.length
+      : outputTab === 'naskah'
+      ? naskahPages.length
+      : outputTab === 'kisi'
+      ? kisiPages.length
+      : outputTab === 'kunci'
+      ? kunciPages.length
+      : 1;
+
+    flashNotice(`Menyiapkan dialog cetak (${totalPagesToPrint} lembar A4)...`);
     requestAnimationFrame(() => {
       setTimeout(() => {
-        try {
-          window.focus();
-          window.print();
-        } catch {
-          flashNotice('Dialog cetak diblokir browser — gunakan tombol PDF A4 untuk mencetak.');
-        }
-      }, 220);
+        triggerNativePrintWithFallback(() => {
+          setShowPrintFallbackModal({ visible: true, mode: 'active' });
+        });
+      }, 240);
     });
   };
 
   const handlePrintBundleSoalKunci = () => {
     setBundlePrintMode('soal-kunci');
-    flashNotice(`Menyiapkan cetak paket lengkap: ${naskahPages.length} Lembar Soal + ${kunciPages.length} Lembar Kunci Jawaban...`);
+    flashNotice(
+      `Menyiapkan cetak paket lengkap: ${naskahPages.length} Lembar Soal + ${kunciPages.length} Lembar Kunci Jawaban...`
+    );
 
     const cleanup = () => {
       setBundlePrintMode('none');
@@ -1621,15 +1768,11 @@ Format jawaban WAJIB HANYA berupa JSON string array tanpa markdown.`;
 
     requestAnimationFrame(() => {
       setTimeout(() => {
-        try {
-          window.focus();
-          window.print();
-        } catch {
-          cleanup();
-          flashNotice('Dialog cetak diblokir browser — silakan ekspor PDF A4.');
-        }
-        setTimeout(() => cleanup(), 3500);
-      }, 220);
+        triggerNativePrintWithFallback(() => {
+          window.removeEventListener('afterprint', cleanup);
+          setShowPrintFallbackModal({ visible: true, mode: 'bundle' });
+        });
+      }, 260);
     });
   };
 
@@ -3908,12 +4051,20 @@ Format jawaban WAJIB HANYA berupa JSON string array tanpa markdown.`;
             </button>
             <button
               type="button"
-              onClick={handleExportPdf}
+              onClick={() => handleExportPdf(false)}
               disabled={isExporting}
               className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-800 text-xs font-bold transition disabled:opacity-50"
             >
               <Download className="w-3.5 h-3.5" />
               <span>PDF A4</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => handleExportPrintHtml(false)}
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-sky-50 hover:bg-sky-100 border border-sky-200 text-sky-900 text-xs font-bold transition"
+            >
+              <FileCode2 className="w-3.5 h-3.5" />
+              <span>File Siap Cetak</span>
             </button>
             <button
               type="button"
@@ -3993,7 +4144,7 @@ Format jawaban WAJIB HANYA berupa JSON string array tanpa markdown.`;
                       </button>
                       <button
                         type="button"
-                        onClick={handleExportPdf}
+                        onClick={() => handleExportPdf(false)}
                         disabled={isExporting}
                         className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold disabled:opacity-50"
                       >
@@ -4032,32 +4183,38 @@ Format jawaban WAJIB HANYA berupa JSON string array tanpa markdown.`;
                     </div>
                   </div>
 
-                  {/* Render visual stimulus images directly matching chosen 36 visual design style */}
-                  {config.includeDynamicImages &&
-                    structuredPreviewQuestions.some((q) => q.visualRole) && (
-                      <div className="space-y-2">
-                        <div className="text-xs font-extrabold text-slate-800">
-                          Hasil Gambar Stimulus Soal (Gaya: {activeDesignStyle.label}):
-                        </div>
-                        <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
-                          {structuredPreviewQuestions
-                            .filter((q) => q.visualRole)
-                            .slice(0, 6)
-                            .map((q) => (
-                              <ExamVisualRenderer
-                                key={q.number}
-                                visualRole={q.visualRole!}
-                                designStyleLabel={config.imageDesignStyle}
-                                questionNumber={q.number}
-                                subject={config.subject}
-                                topic={config.topic}
-                                gradeLabel={config.gradeLabel}
-                                compact
-                              />
-                            ))}
-                        </div>
+                  {/* Render visual stimulus images directly matching chosen 36 visual design style or custom uploaded images */}
+                  {(config.includeDynamicImages &&
+                    structuredPreviewQuestions.some((q) => q.visualRole)) ||
+                  Object.keys(customQuestionImages).length > 0 ? (
+                    <div className="space-y-2">
+                      <div className="text-xs font-extrabold text-slate-800">
+                        Hasil Gambar Stimulus Soal (Gaya: {activeDesignStyle.label}):
                       </div>
-                    )}
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                        {structuredPreviewQuestions
+                          .filter((q) => q.visualRole || customQuestionImages[q.number])
+                          .slice(0, 8)
+                          .map((q) => (
+                            <ExamVisualRenderer
+                              key={q.number}
+                              visualRole={q.visualRole || 'ilustrasi'}
+                              designStyleLabel={config.imageDesignStyle}
+                              questionNumber={q.number}
+                              subject={config.subject}
+                              topic={config.topic}
+                              gradeLabel={config.gradeLabel}
+                              compact
+                              customImageDataUrl={customQuestionImages[q.number]}
+                              onUploadCustomImage={(file) =>
+                                handleUploadQuestionImage(q.number, file)
+                              }
+                              onRemoveCustomImage={() => handleRemoveQuestionImage(q.number)}
+                            />
+                          ))}
+                      </div>
+                    </div>
+                  ) : null}
 
                   {/* Clean formatted Markdown renderer */}
                   <div className="space-y-2.5 text-xs sm:text-[13.5px] leading-relaxed text-slate-800">
@@ -4270,6 +4427,23 @@ Format jawaban WAJIB HANYA berupa JSON string array tanpa markdown.`;
                     {(config.sheetLayoutMode || 'illustrated-lks') === 'illustrated-lks'
                       ? 'Bergambar LKS (Foto)'
                       : 'Resmi Standar'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleExportPdf(false)}
+                    disabled={isExporting}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-bold disabled:opacity-50"
+                  >
+                    <Download className="w-3 h-3" />
+                    <span>PDF A4</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleExportPrintHtml(false)}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-sky-700 hover:bg-sky-800 text-white text-[11px] font-bold"
+                  >
+                    <FileCode2 className="w-3 h-3" />
+                    <span>File Siap Cetak</span>
                   </button>
                   <button
                     type="button"
@@ -4538,16 +4712,33 @@ Format jawaban WAJIB HANYA berupa JSON string array tanpa markdown.`;
                                   key={q.number}
                                   className="question-print-card p-3 rounded-xl border border-slate-200 bg-white space-y-2 break-inside-avoid"
                                 >
-                                  <div className="flex items-center justify-between text-[10px] font-bold text-slate-500">
+                                  <div className="flex flex-wrap items-center justify-between gap-1.5 text-[10px] font-bold text-slate-500">
                                     <span>
                                       No. {q.number} · {q.typeLabel} · {q.level}
                                     </span>
-                                    <span>
-                                      {q.difficultyLabel} · Bobot {q.scoreWeight}
-                                    </span>
+                                    <div className="flex items-center gap-1.5">
+                                      <span>
+                                        {q.difficultyLabel} · Bobot {q.scoreWeight}
+                                      </span>
+                                      {!q.visualRole && !customQuestionImages[q.number] && (
+                                        <button
+                                          type="button"
+                                          data-html2canvas-ignore="true"
+                                          onClick={() => {
+                                            setPendingUploadQuestionNo(q.number);
+                                            questionImageInputRef.current?.click();
+                                          }}
+                                          className="print:hidden inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-800 text-[10px] font-extrabold transition"
+                                          title={`Upload gambar untuk Soal #${q.number}`}
+                                        >
+                                          <ImagePlus className="w-3 h-3" />
+                                          <span>+ Gambar</span>
+                                        </button>
+                                      )}
+                                    </div>
                                   </div>
 
-                                  {q.visualRole && (
+                                  {q.visualRole ? (
                                     <ExamVisualRenderer
                                       visualRole={q.visualRole}
                                       designStyleLabel={config.imageDesignStyle}
@@ -4556,8 +4747,47 @@ Format jawaban WAJIB HANYA berupa JSON string array tanpa markdown.`;
                                       topic={config.topic}
                                       gradeLabel={config.gradeLabel}
                                       compact
+                                      customImageDataUrl={customQuestionImages[q.number]}
+                                      onUploadCustomImage={(file) =>
+                                        handleUploadQuestionImage(q.number, file)
+                                      }
+                                      onRemoveCustomImage={() =>
+                                        handleRemoveQuestionImage(q.number)
+                                      }
                                     />
-                                  )}
+                                  ) : customQuestionImages[q.number] ? (
+                                    <div className="my-2 rounded-xl border border-slate-200 bg-white p-2 space-y-2">
+                                      <img
+                                        src={customQuestionImages[q.number]}
+                                        alt={`Gambar Soal ${q.number}`}
+                                        className="w-full max-h-48 object-contain rounded-lg"
+                                      />
+                                      <div
+                                        data-html2canvas-ignore="true"
+                                        className="print:hidden flex flex-wrap items-center gap-1.5"
+                                      >
+                                        <button
+                                          type="button"
+                                          onClick={() => {
+                                            setPendingUploadQuestionNo(q.number);
+                                            questionImageInputRef.current?.click();
+                                          }}
+                                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-sky-50 hover:bg-sky-100 border border-sky-200 text-sky-900 text-[10.5px] font-extrabold transition"
+                                        >
+                                          <Upload className="w-3 h-3" />
+                                          <span>Ganti Gambar</span>
+                                        </button>
+                                        <button
+                                          type="button"
+                                          onClick={() => handleRemoveQuestionImage(q.number)}
+                                          className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 text-[10.5px] font-bold transition"
+                                        >
+                                          <Trash2 className="w-3 h-3" />
+                                          <span>Hapus</span>
+                                        </button>
+                                      </div>
+                                    </div>
+                                  ) : null}
 
                                   <p className="text-[12px] font-semibold text-slate-900 leading-relaxed">
                                     <span className="font-black text-sky-900 mr-1">{q.number}.</span>
@@ -5051,6 +5281,11 @@ Format jawaban WAJIB HANYA berupa JSON string array tanpa markdown.`;
                           topic={config.topic}
                           gradeLabel={config.gradeLabel}
                           compact
+                          customImageDataUrl={customQuestionImages[q.number]}
+                          onUploadCustomImage={(file) =>
+                            handleUploadQuestionImage(q.number, file)
+                          }
+                          onRemoveCustomImage={() => handleRemoveQuestionImage(q.number)}
                         />
 
                         <div className="bg-slate-900 text-slate-100 rounded-xl p-3 text-[11.5px] leading-relaxed">
@@ -5102,7 +5337,7 @@ Format jawaban WAJIB HANYA berupa JSON string array tanpa markdown.`;
 
         {/* BUNDLE PRINT OVERLAY (Cetak Soal + Kunci Jawaban Sekaligus Langsung) */}
         {bundlePrintMode === 'soal-kunci' && (
-          <div className="hidden print:block print-bundle-only space-y-0">
+          <div ref={bundlePrintRef} className="hidden print:block print-bundle-only space-y-0">
             {naskahPages.map((pageItems, pIdx) => (
               <div key={`b-soal-${pIdx}`} className="a4-print-page a4-print-break space-y-3 text-slate-900">
                 {pIdx === 0 ? (
@@ -5126,7 +5361,7 @@ Format jawaban WAJIB HANYA berupa JSON string array tanpa markdown.`;
                       <div className="text-[10px] font-bold text-slate-500">
                         Soal #{q.number} · {q.typeLabel} · {q.level}
                       </div>
-                      {q.visualRole && (
+                      {q.visualRole ? (
                         <ExamVisualRenderer
                           visualRole={q.visualRole}
                           designStyleLabel={config.imageDesignStyle}
@@ -5135,8 +5370,16 @@ Format jawaban WAJIB HANYA berupa JSON string array tanpa markdown.`;
                           topic={config.topic}
                           gradeLabel={config.gradeLabel}
                           compact
+                          showDownload={false}
+                          customImageDataUrl={customQuestionImages[q.number]}
                         />
-                      )}
+                      ) : customQuestionImages[q.number] ? (
+                        <img
+                          src={customQuestionImages[q.number]}
+                          alt={`Gambar Soal ${q.number}`}
+                          className="w-full max-h-40 object-contain rounded"
+                        />
+                      ) : null}
                       <p className="text-[11.5px] font-semibold">
                         <strong>{q.number}.</strong> {q.stem}
                       </p>
@@ -5342,6 +5585,123 @@ Format jawaban WAJIB HANYA berupa JSON string array tanpa markdown.`;
                     </div>
                   </button>
                 </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+      {/* HIDDEN INPUT FOR UPLOADING CUSTOM QUESTION IMAGE */}
+      <input
+        ref={questionImageInputRef}
+        type="file"
+        accept="image/*"
+        className="hidden"
+        onChange={(e) => {
+          const f = e.target.files?.[0];
+          if (f && pendingUploadQuestionNo !== null) {
+            handleUploadQuestionImage(pendingUploadQuestionNo, f);
+          }
+          setPendingUploadQuestionNo(null);
+          e.target.value = '';
+        }}
+      />
+
+      {/* PRINT FALLBACK / FILE SIAP CETAK A4 MODAL (Saat window.print() diblokir iframe/WebView) */}
+      {showPrintFallbackModal.visible && (
+        <div className="print:hidden fixed inset-0 z-50 bg-slate-950/65 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-3xl max-w-md w-full border border-slate-200 shadow-2xl overflow-hidden">
+            <div className="p-4 sm:p-5 bg-slate-900 text-white flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <div className="w-9 h-9 rounded-xl bg-emerald-500/20 text-emerald-300 flex items-center justify-center shrink-0">
+                  <Printer className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="text-sm font-black">Siap Cetak Naskah A4</h3>
+                  <p className="text-[11px] text-slate-300">
+                    {showPrintFallbackModal.mode === 'bundle'
+                      ? 'Paket Lengkap Soal + Kunci Jawaban'
+                      : 'Dokumen Lembar Soal / Kisi-Kisi / Kunci A4'}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowPrintFallbackModal({ visible: false, mode: 'active' });
+                  setBundlePrintMode('none');
+                }}
+                className="p-1.5 rounded-xl bg-white/10 hover:bg-white/20"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-4 sm:p-5 space-y-3">
+              <p className="text-xs text-slate-600 leading-relaxed">
+                Peramban atau mode pratinjau memblokir dialog cetak otomatis. Unduh file siap cetak di bawah ini untuk langsung mencetak dari HP atau printer desktop tanpa terpotong:
+              </p>
+
+              <div className="space-y-2">
+                <button
+                  type="button"
+                  disabled={isExporting}
+                  onClick={async () => {
+                    await handleExportPdf(showPrintFallbackModal.mode === 'bundle');
+                    setShowPrintFallbackModal({ visible: false, mode: 'active' });
+                    setBundlePrintMode('none');
+                  }}
+                  className="w-full py-2.5 px-4 rounded-xl bg-rose-600 hover:bg-rose-700 disabled:opacity-50 text-white text-xs font-extrabold flex items-center justify-center gap-2 transition"
+                >
+                  <Download className="w-4 h-4" />
+                  <span>
+                    {isExporting
+                      ? 'Menyiapkan PDF A4...'
+                      : showPrintFallbackModal.mode === 'bundle'
+                      ? 'Unduh PDF A4 Siap Cetak (Soal + Kunci)'
+                      : 'Unduh PDF A4 Siap Cetak (.pdf)'}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    handleExportPrintHtml(showPrintFallbackModal.mode === 'bundle');
+                    setShowPrintFallbackModal({ visible: false, mode: 'active' });
+                    setBundlePrintMode('none');
+                  }}
+                  className="w-full py-2.5 px-4 rounded-xl bg-sky-700 hover:bg-sky-800 text-white text-xs font-extrabold flex items-center justify-center gap-2 transition"
+                >
+                  <FileCode2 className="w-4 h-4" />
+                  <span>Unduh File HTML Siap Cetak (.html)</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    handleExportWord();
+                    setShowPrintFallbackModal({ visible: false, mode: 'active' });
+                    setBundlePrintMode('none');
+                  }}
+                  className="w-full py-2.5 px-4 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-extrabold flex items-center justify-center gap-2 transition"
+                >
+                  <FileText className="w-4 h-4" />
+                  <span>Unduh Wordbook A4 (.doc)</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowPrintFallbackModal({ visible: false, mode: 'active' });
+                    setTimeout(() => {
+                      window.focus();
+                      window.print();
+                    }, 120);
+                  }}
+                  className="w-full py-2 px-4 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold flex items-center justify-center gap-2 transition"
+                >
+                  <Printer className="w-3.5 h-3.5" />
+                  <span>Coba Buka Dialog Cetak Browser Lagi</span>
+                </button>
               </div>
             </div>
           </div>
