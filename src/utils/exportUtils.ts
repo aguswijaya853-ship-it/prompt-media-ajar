@@ -1452,6 +1452,46 @@ export function triggerNativePrintWithFallback(onPrintBlocked: () => void): void
   }, 450);
 }
 
+/**
+ * 6. Triggers isolated A4 Portrait print specifically for Modul Ajar
+ * with exact document margins (Top 2.5 cm, Right 2 cm, Bottom 2 cm, Left 3 cm)
+ * and hides all application menus/chrome via body class + @media print rules.
+ */
+export function printModulAjarDocumentOnly(onPrintBlocked: () => void): void {
+  const styleId = 'modul-ajar-a4-page-style';
+  let styleEl = document.getElementById(styleId) as HTMLStyleElement | null;
+  if (!styleEl) {
+    styleEl = document.createElement('style');
+    styleEl.id = styleId;
+    document.head.appendChild(styleEl);
+  }
+  styleEl.textContent = `
+    @media print {
+      @page {
+        size: A4 portrait;
+        margin: 25mm 20mm 20mm 30mm;
+      }
+    }
+  `;
+
+  document.body.classList.add('printing-modul-ajar');
+
+  const cleanup = () => {
+    document.body.classList.remove('printing-modul-ajar');
+    styleEl?.remove();
+    window.removeEventListener('afterprint', cleanup);
+  };
+
+  window.addEventListener('afterprint', cleanup, { once: true });
+
+  triggerNativePrintWithFallback(() => {
+    cleanup();
+    onPrintBlocked();
+  });
+
+  window.setTimeout(cleanup, 2000);
+}
+
 export interface ModulAjarExportMetadata {
   topic: string;
   subject: string;

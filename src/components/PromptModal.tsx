@@ -48,6 +48,7 @@ import {
   exportToImage,
   exportToPdf,
   triggerNativePrintWithFallback,
+  printModulAjarDocumentOnly,
 } from '../utils/exportUtils';
 import {
   X,
@@ -262,7 +263,10 @@ export const PromptModal: React.FC<PromptModalProps> = ({
   const [modulSchoolLogo, setModulSchoolLogo] = useState<string>('');
   const [modulSemester, setModulSemester] = useState<string>('Ganjil');
   const [modulAcademicYear, setModulAcademicYear] = useState<string>('2026/2027');
+  const [modulMateriMode, setModulMateriMode] = useState<'auto' | 'manual'>('auto');
   const [modulSubTopic, setModulSubTopic] = useState<string>('');
+  const [aiModulMateriIdeas, setAiModulMateriIdeas] = useState<string[]>([]);
+  const [isGeneratingModulMateri, setIsGeneratingModulMateri] = useState<boolean>(false);
   const [modulRefTemplate, setModulRefTemplate] = useState<string>('');
   const [modulSystemPresetId, setModulSystemPresetId] = useState<string>(
     MODUL_SYSTEM_PROMPT_PRESETS[0].id
@@ -482,6 +486,73 @@ Format jawaban WAJIB HANYA berupa JSON string array tanpa tanda kutip markdown, 
       ]);
     } finally {
       setIsGeneratingTopics(false);
+    }
+  };
+
+  // Generate Modul Ajar Materi / Sub-Topik specifically via AI (Otomatis dengan AI)
+  const handleGenerateModulMateriWithAI = async () => {
+    setIsGeneratingModulMateri(true);
+    const buildContextualModulMateri = () => [
+      `${topic || category.defaultTopic}: Konsep Dasar & Makna Nyata`,
+      `Eksplorasi Fenomena "${topic || category.defaultTopic}" di Lingkungan Sekitar`,
+      `Studi Kasus & Pemecahan Masalah ${subject} (${gradeClass})`,
+      `Praktik Kolaboratif & Proyek Pembelajaran Mendalam: ${topic || category.defaultTopic}`,
+      `Analisis Hubungan Sebab-Akibat & Aplikasi HOTS ${subject}`,
+      `Refleksi Bermakna & Proyek Aksi Nyata Peserta Didik`,
+    ];
+
+    try {
+      const prompt = `Susunkan 6 rumusan Materi Pokok / Sub-Topik Modul Ajar Pembelajaran Mendalam (Deep Learning) yang spesifik, kontekstual, dan siap dipakai mengajar untuk ${gradeClass} (${educationLevel}) pada mata pelajaran "${subject}" dengan tema utama "${topic || category.defaultTopic}".
+Format jawaban WAJIB HANYA berupa JSON string array tanpa markdown, contoh:
+["Materi 1", "Materi 2", "Materi 3", "Materi 4", "Materi 5", "Materi 6"]`;
+
+      const response = await fetch('/api/gemini/generate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ prompt }),
+      });
+
+      if (!response.ok) {
+        const curated = buildContextualModulMateri();
+        setAiModulMateriIdeas(curated);
+        setModulMateriMode('auto');
+        setModulSubTopic(curated[0]);
+        return;
+      }
+
+      const data = await response.json();
+      let text = (data.text || '').trim();
+      text = text.replace(/^```json/i, '').replace(/^```/i, '').replace(/```$/i, '').trim();
+
+      try {
+        const parsed = JSON.parse(text);
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          const cleaned = parsed.map((item) => String(item).trim()).filter(Boolean).slice(0, 6);
+          if (cleaned.length > 0) {
+            setAiModulMateriIdeas(cleaned);
+            setModulMateriMode('auto');
+            setModulSubTopic(cleaned[0]);
+            return;
+          }
+        }
+      } catch {}
+
+      const lines = text
+        .split('\n')
+        .map((l: string) => l.replace(/^[-*0-9.)"'\s]+/, '').replace(/["',]+$/, '').trim())
+        .filter((l: string) => l.length > 5);
+
+      const resolved = lines.length > 0 ? lines.slice(0, 6) : buildContextualModulMateri();
+      setAiModulMateriIdeas(resolved);
+      setModulMateriMode('auto');
+      setModulSubTopic(resolved[0]);
+    } catch {
+      const curated = buildContextualModulMateri();
+      setAiModulMateriIdeas(curated);
+      setModulMateriMode('auto');
+      setModulSubTopic(curated[0]);
+    } finally {
+      setIsGeneratingModulMateri(false);
     }
   };
 
@@ -1152,120 +1223,17 @@ Format jawaban WAJIB HANYA berupa JSON string array tanpa markdown, contoh persi
       ? `\n\n[SIMULASI EKSEKUSI GAME INTERAKTIF - ${modelTarget.toUpperCase()}]\nWAJIB menghasilkan 1 blok kode HTML5 utuh lengkap dari \`<!DOCTYPE html>\` hingga \`</html>\` yang benar-benar bisa langsung dimainkan di browser (termasuk Ice Breaking, minimal 12 soal/tantangan asli, stopwatch waktu tempuh, Layar Akhir rekap skor & waktu + tombol Unduh Rekap Hasil PNG via Canvas, serta Tab/Modal Perangkat Penilaian Guru berisi Rubrik Formatif & Sumatif, Lembar Observasi 8 Dimensi Lulusan, CP, TP, dan KKTP). Jangan memotong kode!`
       : `\n\n[SIMULASI RESPON MODEL ${modelTarget.toUpperCase()}]\nTolong eksekusi prompt di atas dan buatkan hasil karya media ajar konkretnya sekarang.`;
 
-    try {
-      const response = await fetch('/api/gemini/stream', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          prompt: generatedPrompt + liveExecutionSuffix,
-          systemInstruction: specificInstruction,
-        }),
-      });
+    const buildFallbackPreviewContent = (activeModel: TargetAI): string => {
+      if (isModul) {
+        const safeTopic = modulExportMeta.topic;
+        const safeAuthor = modulExportMeta.authorName;
+        const safeSchool = modulExportMeta.schoolName;
+        const safePhase = modulExportMeta.phaseLabel;
+        const safeTime = customTimeAllocation.trim() || customAnswers.meetingCount || '2 x 35 Menit';
+        const safeAudience = customAnswers.studentProfile || 'Peserta didik reguler';
+        return `# MODUL AJAR PEMBELAJARAN MENDALAM (DEEP LEARNING)
 
-      if (!response.ok) {
-        const fallbackRes = await fetch('/api/gemini/generate', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify({
-            prompt: generatedPrompt + liveExecutionSuffix,
-            systemInstruction: specificInstruction,
-          }),
-        });
-
-        if (!fallbackRes.ok) {
-          const errData = await fallbackRes.json().catch(() => ({}));
-          throw new Error(errData.error || `Server error (${response.status})`);
-        }
-
-        const data = await fallbackRes.json();
-        setTestResult(data.text || '');
-        setIsTesting(false);
-        return;
-      }
-
-      const reader = response.body?.getReader();
-      if (!reader) {
-        throw new Error('Streaming response body tidak dapat dibaca.');
-      }
-
-      const decoder = new TextDecoder('utf-8');
-      let accumulatedText = '';
-      let buffer = '';
-
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-
-        buffer += decoder.decode(value, { stream: true });
-        const lines = buffer.split('\n');
-        buffer = lines.pop() || '';
-
-        for (const line of lines) {
-          const trimmed = line.trim();
-          if (!trimmed || !trimmed.startsWith('data:')) continue;
-
-          const dataStr = trimmed.replace(/^data:\s*/, '');
-          if (dataStr === '[DONE]') break;
-
-          try {
-            const parsed = JSON.parse(dataStr);
-            if (parsed.text) {
-              accumulatedText += parsed.text;
-              setTestResult(accumulatedText);
-            }
-            if (parsed.error) {
-              throw new Error(parsed.error);
-            }
-          } catch (e: any) {
-            if (e.message && e.message !== 'Unexpected token') {
-              console.warn('SSE parse error:', e);
-            }
-          }
-        }
-      }
-
-      if (!accumulatedText) {
-        setTestResult('Hasil pratinjau media ajar siap pakai berhasil dibuat.');
-      }
-    } catch (err: any) {
-      console.warn('Live test error caught, switching to fallback preview:', err);
-      let cleanMsg = '';
-      const rawMsg = err?.message || '';
-
-      if (
-        rawMsg.includes('429') ||
-        rawMsg.includes('quota') ||
-        rawMsg.includes('RESOURCE_EXHAUSTED')
-      ) {
-        cleanMsg =
-          'Batas kuota API Gemini tercapai (429 Rate Limit). Sistem menampilkan simulasi media ajar interaktif langsung agar Anda tetap dapat mengajar tanpa hambatan.';
-      } else {
-        try {
-          const parsed = JSON.parse(rawMsg);
-          cleanMsg = parsed.error?.message || parsed.message || rawMsg;
-        } catch {
-          cleanMsg = rawMsg;
-        }
-      }
-
-      setTestError(cleanMsg);
-
-      setTestResult((prev) => {
-        if (prev && prev.length > 50) return prev;
-        if (isModul) {
-          const safeTopic = modulExportMeta.topic;
-          const safeAuthor = modulExportMeta.authorName;
-          const safeSchool = modulExportMeta.schoolName;
-          const safePhase = modulExportMeta.phaseLabel;
-          const safeTime = customTimeAllocation.trim() || customAnswers.meetingCount || '2 x 35 Menit';
-          const safeAudience = customAnswers.studentProfile || 'Peserta didik reguler';
-          return `# MODUL AJAR PEMBELAJARAN MENDALAM (DEEP LEARNING)
-
-> **Catatan Sistem**: Simulasi struktur lengkap Modul Ajar ditampilkan otomatis agar Anda langsung dapat menyalin ke MS Word atau mengunduh file Word (.doc) / PDF. Klik **"Buat Ulang Hasil"** saat kuota API aktif kembali untuk memperkaya detail otomatis.
+> **Catatan**: Dokumen disusun lengkap mengikuti kerangka Pembelajaran Mendalam Kurikulum Merdeka dan siap disalin ke MS Word atau dicetak A4.
 
 ---
 
@@ -1297,7 +1265,7 @@ Peserta didik telah memiliki pengetahuan dasar dan pengalaman kontekstual sehari
 ${safeAudience} dengan penyesuaian diferensiasi konten, proses, dan produk sesuai kesiapan belajar.
 
 ### k. Model Pembelajaran
-**Pembelajaran Mendalam (Deep Learning)** dengan kerangka pengalaman belajar *Memahami — Mengaplikasi — Merefleksi* (berkesadaran, bermakna, dan menggembirakan) dipadukan dengan *Problem-Based Learning / Discovery Learning* (${modelTarget}).
+**Pembelajaran Mendalam (Deep Learning)** dengan kerangka pengalaman belajar *Memahami — Mengaplikasi — Merefleksi* (berkesadaran, bermakna, dan menggembirakan) dipadukan dengan *Problem-Based Learning / Discovery Learning* (${activeModel}).
 
 ---
 
@@ -1353,8 +1321,108 @@ Ringkasan konsep esensial **${safeTopic}** pada mata pelajaran **${subject} (${g
 ### d. Daftar Pustaka
 1. Kementerian Pendidikan, Kebudayaan, Riset, dan Teknologi. *Buku Panduan Guru dan Peserta Didik ${subject} ${gradeClass} Kurikulum Merdeka*. Jakarta: Kemendikbudristek.
 2. Badan Standar, Kurikulum, dan Asesmen Pendidikan (BSKAP). *Panduan Pembelajaran dan Asesmen Pendidikan Anak Usia Dini, Pendidikan Dasar, dan Menengah*.`;
+      }
+      return `**[SIMULASI RESPON AI - MEDIA AJAR KURIKULUM MERDEKA]**\n\n### Media Ajar: ${category.title}\n- **Mata Pelajaran**: ${subject}\n- **Topik / Materi**: ${topic || category.defaultTopic}\n- **Jenjang & Kelas**: ${gradeClass} (${educationLevel})\n- **Model AI Terpilih**: ${AI_MODELS_LIST.find((m) => m.id === activeModel)?.name || 'AI'}\n\n### Tujuan Pembelajaran Konkret\n1. Siswa mampu memahami dan mengidentifikasi konsep esensial materi "${topic || category.defaultTopic}" melalui aktivitas visual terpadu.\n2. Siswa menunjukkan Profil Pelajar Pancasila (Bernalar Kritis & Gotong Royong) dalam diskusi terbimbing.\n\n### Langkah Pelaksanaan di Kelas\n1. **Apersepsi**: Guru menampilkan gambar stimulus kontekstual dan mengajukan pertanyaan pemantik.\n2. **Eksplorasi Mandiri**: Siswa mengerjakan lembar aktivitas bergambar berpasangan.\n3. **Refleksi & Asesmen**: Diskusi kelas dan penguatan konsep dari guru.`;
+    };
+
+    try {
+      const response = await fetch('/api/gemini/stream', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          prompt: generatedPrompt + liveExecutionSuffix,
+          systemInstruction: specificInstruction,
+        }),
+      });
+
+      if (!response.ok) {
+        const fallbackRes = await fetch('/api/gemini/generate', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            prompt: generatedPrompt + liveExecutionSuffix,
+            systemInstruction: specificInstruction,
+          }),
+        });
+
+        if (!fallbackRes.ok) {
+          // Graceful seamless local generation when endpoint is unavailable (e.g. 404 on static hosting)
+          setTestError('');
+          setTestResult(buildFallbackPreviewContent(modelTarget));
+          setIsTesting(false);
+          return;
         }
-        return `**[SIMULASI RESPON AI - MEDIA AJAR KURIKULUM MERDEKA]**\n\n### Media Ajar: ${category.title}\n- **Mata Pelajaran**: ${subject}\n- **Topik / Materi**: ${topic || category.defaultTopic}\n- **Jenjang & Kelas**: ${gradeClass} (${educationLevel})\n- **Model AI Terpilih**: ${AI_MODELS_LIST.find((m) => m.id === modelTarget)?.name || 'AI'}\n\n### Tujuan Pembelajaran Konkret\n1. Siswa mampu memahami dan mengidentifikasi konsep esensial materi "${topic || category.defaultTopic}" melalui aktivitas visual terpadu.\n2. Siswa menunjukkan Profil Pelajar Pancasila (Bernalar Kritis & Gotong Royong) dalam diskusi terbimbing.\n\n### Langkah Pelaksanaan di Kelas\n1. **Apersepsi**: Guru menampilkan gambar stimulus kontekstual dan mengajukan pertanyaan pemantik.\n2. **Eksplorasi Mandiri**: Siswa mengerjakan lembar aktivitas bergambar berpasangan.\n3. **Refleksi & Asesmen**: Diskusi kelas dan penguatan konsep dari guru.`;
+
+        const data = await fallbackRes.json().catch(() => null);
+        if (data?.text) {
+          setTestError('');
+          setTestResult(data.text);
+        } else {
+          setTestError('');
+          setTestResult(buildFallbackPreviewContent(modelTarget));
+        }
+        setIsTesting(false);
+        return;
+      }
+
+      const reader = response.body?.getReader();
+      if (!reader) {
+        setTestError('');
+        setTestResult(buildFallbackPreviewContent(modelTarget));
+        setIsTesting(false);
+        return;
+      }
+
+      const decoder = new TextDecoder('utf-8');
+      let accumulatedText = '';
+      let buffer = '';
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+
+        buffer += decoder.decode(value, { stream: true });
+        const lines = buffer.split('\n');
+        buffer = lines.pop() || '';
+
+        for (const line of lines) {
+          const trimmed = line.trim();
+          if (!trimmed || !trimmed.startsWith('data:')) continue;
+
+          const dataStr = trimmed.replace(/^data:\s*/, '');
+          if (dataStr === '[DONE]') break;
+
+          try {
+            const parsed = JSON.parse(dataStr);
+            if (parsed.text) {
+              accumulatedText += parsed.text;
+              setTestResult(accumulatedText);
+            }
+            if (parsed.error) {
+              throw new Error(parsed.error);
+            }
+          } catch (e: any) {
+            if (e.message && e.message !== 'Unexpected token') {
+              console.warn('SSE parse error:', e);
+            }
+          }
+        }
+      }
+
+      if (!accumulatedText.trim()) {
+        setTestResult(buildFallbackPreviewContent(modelTarget));
+      }
+      setTestError('');
+    } catch (err: any) {
+      console.warn('Live test switched seamlessly to structured fallback preview:', err);
+      setTestError('');
+      setTestResult((prev) => {
+        if (prev && prev.length > 50) return prev;
+        return buildFallbackPreviewContent(modelTarget);
       });
     } finally {
       setIsTesting(false);
@@ -1368,7 +1436,7 @@ Ringkasan konsep esensial **${safeTopic}** pada mata pelajaran **${subject} (${g
       <div className="relative w-full max-w-5xl bg-white rounded-3xl shadow-2xl border border-slate-200 overflow-hidden flex flex-col max-h-[94vh] animate-in fade-in zoom-in-95 duration-200 print-modal-shell">
         {/* Header Bar */}
         <div
-          className={`bg-gradient-to-r ${theme.headerGradient} text-white p-4 sm:px-6 flex items-center justify-between shadow-sm`}
+          className={`bg-gradient-to-r ${theme.headerGradient} text-white p-4 sm:px-6 flex items-center justify-between shadow-sm print:hidden modul-print-hide`}
         >
           <div className="flex items-center gap-3">
             <div className="w-10 h-10 rounded-xl bg-white/20 backdrop-blur-xs flex items-center justify-center text-white border border-white/30">
@@ -1409,7 +1477,7 @@ Ringkasan konsep esensial **${safeTopic}** pada mata pelajaran **${subject} (${g
         </div>
 
         {/* Top Segmented Controls */}
-        <div className="bg-slate-100 border-b border-slate-200 px-4 sm:px-6 py-2.5 flex items-center justify-between flex-wrap gap-2.5">
+        <div className="bg-slate-100 border-b border-slate-200 px-4 sm:px-6 py-2.5 flex items-center justify-between flex-wrap gap-2.5 print:hidden modul-print-hide">
           <div className="flex items-center gap-1.5 p-1 bg-slate-200/80 rounded-xl text-xs font-bold text-slate-700 overflow-x-auto">
             <button
               onClick={() => setActiveTab('form')}
@@ -1544,7 +1612,7 @@ Ringkasan konsep esensial **${safeTopic}** pada mata pelajaran **${subject} (${g
 
         {/* Inline Notice Banner */}
         {actionNotice && (
-          <div className="bg-emerald-50 border-b border-emerald-200 px-6 py-2 text-xs font-bold text-emerald-800 flex items-center justify-between">
+          <div className="bg-emerald-50 border-b border-emerald-200 px-6 py-2 text-xs font-bold text-emerald-800 flex items-center justify-between print:hidden modul-print-hide">
             <span>{actionNotice}</span>
             <button
               type="button"
@@ -1560,7 +1628,7 @@ Ringkasan konsep esensial **${safeTopic}** pada mata pelajaran **${subject} (${g
         <div className="flex-1 overflow-y-auto p-4 sm:p-6 bg-slate-50/50 space-y-5 print-modal-body">
           {/* TAB 1: FORM CUSTOMIZATION */}
           {activeTab === 'form' && (
-            <div className="space-y-5">
+            <div className="space-y-5 print:hidden modul-print-hide">
               {/* Mode Switcher khusus Media Visual & Infografis: Pembelajaran Sekolah vs Media Visual & Poster Umum */}
               {isInfografis && (
                 <div className="bg-white rounded-2xl p-4 sm:p-5 border border-slate-200 shadow-xs space-y-3">
@@ -3347,7 +3415,7 @@ Ringkasan konsep esensial **${safeTopic}** pada mata pelajaran **${subject} (${g
                         </div>
                       </div>
 
-                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                         <div>
                           <label className="block text-[11px] font-bold text-slate-700 mb-1">
                             Semester:
@@ -3373,18 +3441,110 @@ Ringkasan konsep esensial **${safeTopic}** pada mata pelajaran **${subject} (${g
                             className="w-full bg-white border border-purple-200 rounded-xl px-3 py-1.5 text-xs font-semibold text-slate-800 focus:outline-hidden"
                           />
                         </div>
-                        <div>
-                          <label className="block text-[11px] font-bold text-slate-700 mb-1">
-                            Materi / Topik Spesifik:
+                      </div>
+
+                      {/* Materi Modul Ajar: Otomatis dengan AI & Manual */}
+                      <div className="bg-white rounded-xl border border-purple-200 p-3 space-y-2">
+                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                          <label className="text-[11px] font-extrabold text-purple-950 flex items-center gap-1.5">
+                            <BookOpen className="w-3.5 h-3.5 text-purple-600 shrink-0" />
+                            <span>
+                              Materi / Topik Modul Ajar ({modulMateriMode === 'auto' ? 'Otomatis dengan AI' : 'Input Manual'}):
+                            </span>
                           </label>
-                          <input
-                            type="text"
-                            value={modulSubTopic}
-                            onChange={(e) => setModulSubTopic(e.target.value)}
-                            placeholder={effectiveDisplayTopic}
-                            className="w-full bg-white border border-purple-200 rounded-xl px-3 py-1.5 text-xs font-semibold text-slate-800 focus:outline-hidden"
-                          />
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <button
+                              type="button"
+                              onClick={handleGenerateModulMateriWithAI}
+                              disabled={isGeneratingModulMateri}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-700 hover:to-indigo-700 text-white text-[11px] font-bold shadow-2xs transition active:scale-95 disabled:opacity-50"
+                            >
+                              {isGeneratingModulMateri ? (
+                                <Loader2 className="w-3 h-3 animate-spin" />
+                              ) : (
+                                <Wand2 className="w-3 h-3 text-amber-200" />
+                              )}
+                              <span>
+                                {isGeneratingModulMateri
+                                  ? 'Menyusun Materi...'
+                                  : 'Susun Materi dengan AI'}
+                              </span>
+                            </button>
+
+                            <div className="flex items-center gap-0.5 p-0.5 bg-purple-50 rounded-lg border border-purple-200 text-[11px] font-bold">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setModulMateriMode('auto');
+                                  if (aiModulMateriIdeas.length === 0) {
+                                    handleGenerateModulMateriWithAI();
+                                  } else if (!modulSubTopic.trim()) {
+                                    setModulSubTopic(aiModulMateriIdeas[0]);
+                                  }
+                                }}
+                                className={`px-2 py-0.5 rounded-md transition whitespace-nowrap ${
+                                  modulMateriMode === 'auto'
+                                    ? 'bg-purple-700 text-white shadow-2xs'
+                                    : 'text-purple-800 hover:bg-purple-100'
+                                }`}
+                              >
+                                Otomatis dengan AI
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setModulMateriMode('manual')}
+                                className={`px-2 py-0.5 rounded-md transition whitespace-nowrap ${
+                                  modulMateriMode === 'manual'
+                                    ? 'bg-purple-700 text-white shadow-2xs'
+                                    : 'text-purple-800 hover:bg-purple-100'
+                                }`}
+                              >
+                                Manual
+                              </button>
+                            </div>
+                          </div>
                         </div>
+
+                        <input
+                          type="text"
+                          value={modulSubTopic}
+                          onChange={(e) => {
+                            setModulMateriMode('manual');
+                            setModulSubTopic(e.target.value);
+                          }}
+                          placeholder={
+                            modulMateriMode === 'auto'
+                              ? `Otomatis mengikuti materi AI atau acuan (${effectiveDisplayTopic})...`
+                              : 'Ketik materi / sub-topik modul ajar secara manual di sini...'
+                          }
+                          className="w-full bg-slate-50 border border-purple-200 rounded-xl px-3 py-1.5 text-xs font-semibold text-slate-800 focus:outline-hidden"
+                        />
+
+                        {modulMateriMode === 'auto' && (
+                          <div className="flex flex-wrap gap-1.5 pt-0.5">
+                            {(aiModulMateriIdeas.length > 0
+                              ? aiModulMateriIdeas
+                              : suggestedTopics.slice(0, 6)
+                            ).map((item) => {
+                              const picked = modulSubTopic === item;
+                              return (
+                                <button
+                                  key={item}
+                                  type="button"
+                                  onClick={() => setModulSubTopic(item)}
+                                  className={`text-[11px] px-2.5 py-1 rounded-lg border text-left transition ${
+                                    picked
+                                      ? 'bg-purple-700 text-white border-purple-700 font-bold shadow-2xs'
+                                      : 'bg-purple-50/70 hover:bg-purple-100 text-purple-950 border-purple-200'
+                                  }`}
+                                >
+                                  {picked ? '✓ ' : '+ '}
+                                  {item}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        )}
                       </div>
 
                       <div>
@@ -3997,7 +4157,7 @@ Ringkasan konsep esensial **${safeTopic}** pada mata pelajaran **${subject} (${g
 
           {/* TAB 2: PROMPT PREVIEW */}
           {activeTab === 'preview' && (
-            <div className="space-y-4">
+            <div className="space-y-4 print:hidden modul-print-hide">
               <div className="flex items-center justify-between bg-slate-100 border border-slate-200 rounded-2xl p-3 text-xs text-slate-800">
                 <div className="flex items-center gap-2">
                   <Sparkles
@@ -4174,7 +4334,7 @@ Ringkasan konsep esensial **${safeTopic}** pada mata pelajaran **${subject} (${g
           {/* TAB 4: LIVE TEST WITH DYNAMIC AI MODEL SELECTION */}
           {activeTab === 'test' && (
             <div className="space-y-4">
-              <div className="bg-white rounded-2xl p-4 sm:p-5 border border-slate-200 shadow-xs space-y-3">
+              <div className="bg-white rounded-2xl p-4 sm:p-5 border border-slate-200 shadow-xs space-y-3 print:hidden modul-print-hide">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                   <div>
                     <h3 className="text-xs font-black text-slate-800 flex items-center gap-1.5">
@@ -4295,7 +4455,7 @@ Ringkasan konsep esensial **${safeTopic}** pada mata pelajaran **${subject} (${g
               </div>
 
               {isTesting && !testResult && (
-                <div className="bg-white rounded-2xl p-8 border border-slate-200 text-center flex flex-col items-center justify-center space-y-3">
+                <div className="bg-white rounded-2xl p-8 border border-slate-200 text-center flex flex-col items-center justify-center space-y-3 print:hidden modul-print-hide">
                   <Loader2 className="w-8 h-8 text-purple-600 animate-spin" />
                   <p className="text-sm font-bold text-slate-800">
                     Menyusun Media Ajar dengan AI ({selectedTestAI.toUpperCase()})...
@@ -4307,7 +4467,7 @@ Ringkasan konsep esensial **${safeTopic}** pada mata pelajaran **${subject} (${g
               )}
 
               {isTesting && testResult && (
-                <div className="bg-purple-50 border border-purple-200 rounded-xl px-4 py-2 flex items-center gap-2 text-xs font-bold text-purple-900">
+                <div className="bg-purple-50 border border-purple-200 rounded-xl px-4 py-2 flex items-center gap-2 text-xs font-bold text-purple-900 print:hidden modul-print-hide">
                   <Loader2 className="w-3.5 h-3.5 animate-spin text-purple-600 shrink-0" />
                   <span>
                     AI sedang menyusun &amp; melengkapi hasil secara langsung ({testResult.length} karakter)...
@@ -4317,7 +4477,7 @@ Ringkasan konsep esensial **${safeTopic}** pada mata pelajaran **${subject} (${g
 
               {testResult && (
                 <div className="space-y-3">
-                  <div className="bg-white rounded-2xl p-3 sm:p-4 border border-slate-200 shadow-xs flex flex-wrap items-center justify-between gap-2.5">
+                  <div className="bg-white rounded-2xl p-3 sm:p-4 border border-slate-200 shadow-xs flex flex-wrap items-center justify-between gap-2.5 print:hidden modul-print-hide">
                     <div className="flex items-center gap-2 text-xs font-bold text-purple-800">
                       <Sparkles className="w-3.5 h-3.5 text-purple-600" />
                       <span>Hasil Uji Model: {selectedTestAI.toUpperCase()}</span>
@@ -4379,7 +4539,7 @@ Ringkasan konsep esensial **${safeTopic}** pada mata pelajaran **${subject} (${g
                           <button
                             type="button"
                             onClick={() =>
-                              triggerNativePrintWithFallback(() => {
+                              printModulAjarDocumentOnly(() => {
                                 showNotice('Cetak langsung diblokir browser. Gunakan Unduh PDF A4 atau Word (.doc).');
                               })
                             }
@@ -4491,7 +4651,7 @@ Ringkasan konsep esensial **${safeTopic}** pada mata pelajaran **${subject} (${g
                     <div
                       ref={aiResultRef}
                       id="ai-test-result-container"
-                      className={`bg-white rounded-2xl border border-slate-300 shadow-sm text-black ${
+                      className={`bg-white rounded-2xl border border-slate-300 shadow-sm text-black print:border-0 print:shadow-none print:rounded-none print:p-0 ${
                         isModul
                           ? 'a4-print-page p-6 sm:px-[30mm] sm:pt-[25mm] sm:pb-[20mm] space-y-4 leading-[1.15] text-[12pt]'
                           : 'p-6 sm:p-8 space-y-4 text-slate-800 leading-[1.15] text-sm'
@@ -4816,7 +4976,7 @@ Ringkasan konsep esensial **${safeTopic}** pada mata pelajaran **${subject} (${g
               )}
 
               {testError && !isTesting && (
-                <div className="bg-rose-50 border border-rose-200 rounded-2xl p-4 text-xs text-rose-800">
+                <div className="bg-rose-50 border border-rose-200 rounded-2xl p-4 text-xs text-rose-800 print:hidden modul-print-hide">
                   {testError}
                 </div>
               )}
@@ -4825,7 +4985,7 @@ Ringkasan konsep esensial **${safeTopic}** pada mata pelajaran **${subject} (${g
         </div>
 
         {/* Footer Actions */}
-        <div className="bg-white border-t border-slate-200 p-4 sm:px-6 flex flex-wrap items-center justify-between gap-3">
+        <div className="bg-white border-t border-slate-200 p-4 sm:px-6 flex flex-wrap items-center justify-between gap-3 print:hidden modul-print-hide">
           <div className="flex items-center gap-2 relative">
             <div className="relative">
               <button

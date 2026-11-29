@@ -74,11 +74,10 @@ const getGenAIClient = () => {
   });
 };
 
-// Candidate models in preference order (Flash Lite has higher RPM and separate quota limits)
+// Candidate models in preference order per @google/genai model selection guide
 const CANDIDATE_MODELS = [
+  'gemini-4-hydrogen',
   'gemini-3.1-flash-lite',
-  'gemini-3.8-flash',
-  'gemini-flash-latest',
 ];
 
 // Timeout helper so upstream API delays never freeze Uji Langsung AI
@@ -134,9 +133,109 @@ function generateEducationalFallback(prompt: string, _systemInstruction?: string
   );
   const grade = extractPromptField(
     prompt,
-    /(?:Tingkat(?: & Sasaran)?(?: Peserta Didik)?|Sesuaikan dengan jenjang)\s*:\s*([^\n]+)/i,
+    /(?:Kelas\s*\/\s*Fase|Tingkat(?: & Sasaran)?(?: Peserta Didik)?|Sesuaikan dengan jenjang)\s*:\s*([^\n]+)/i,
     'Kurikulum Merdeka'
   );
+
+  // Full Modul Ajar Pembelajaran Mendalam fallback (HALAMAN DEPAN + BAGIAN 1, 2, 3)
+  if (
+    prompt.includes('MODUL AJAR PEMBELAJARAN MENDALAM') ||
+    prompt.includes('BAGIAN 1 — INFORMASI UMUM') ||
+    prompt.includes('IDENTITAS MODUL')
+  ) {
+    const author = extractPromptField(prompt, /Penyusun\s*:\s*([^\n]+)/i, 'Guru Mata Pelajaran');
+    const school = extractPromptField(prompt, /Satuan Pendidikan\s*:\s*([^\n]+)/i, 'Satuan Pendidikan / Sekolah');
+    const timeAlloc = extractPromptField(prompt, /Alokasi Waktu\s*:\s*([^\n]+)/i, '2 x 35 Menit');
+
+    return `# MODUL AJAR PEMBELAJARAN MENDALAM
+
+---
+
+## BAGIAN 1 — INFORMASI UMUM
+
+| Komponen | Keterangan |
+| :--- | :--- |
+| **a. Identitas Modul** | Modul Ajar Pembelajaran Mendalam (${subject} — ${topic}) |
+| **b. Penyusun** | ${author} |
+| **c. Satuan Pendidikan** | ${school} |
+| **d. Mata Pelajaran** | ${subject} |
+| **e. Kelas/Fase** | ${grade} |
+| **f. Alokasi Waktu** | ${timeAlloc} |
+
+### g. Kompetensi Awal
+Peserta didik telah memiliki pengalaman belajar awal dan pengetahuan prasyarat kontekstual yang berkaitan dengan konsep inti **${topic}** dalam kehidupan sehari-hari.
+
+### h. Profil Pelajar Pancasila
+- **Beriman, Bertakwa kepada Tuhan YME, dan Berakhlak Mulia**: Mensyukuri keteraturan konsep ilmu pengetahuan dalam kehidupan nyata.
+- **Bernalar Kritis**: Menganalisis permasalahan kontekstual pada topik **${topic}** berbasis bukti dan pengamatan.
+- **Gotong Royong**: Bekerja sama aktif menyelesaikan eksplorasi dan diskusi kelompok.
+- **Kreatif**: Menghasilkan solusi dan karya bermakna dari pemahaman konsep yang dibangun.
+
+### i. Sarana dan Prasarana
+- **Media & Alat**: LCD proyektor, papan tulis, kartu stimulus visual, dan lembar aktivitas cetak.
+- **Sumber Belajar**: Buku Panduan Guru & Peserta Didik Kurikulum Merdeka ${subject}, LKPD Pembelajaran Mendalam.
+
+### j. Target Peserta Didik
+Peserta didik reguler dengan diferensiasi proses dan produk belajar sesuai tingkat kesiapan masing-masing.
+
+### k. Model Pembelajaran
+**Pembelajaran Mendalam (Deep Learning)** dengan kerangka pengalaman belajar *Memahami — Mengaplikasi — Merefleksi* (berkesadaran, bermakna, dan menggembirakan) dipadukan dengan *Problem-Based Learning*.
+
+---
+
+## BAGIAN 2 — KOMPONEN INTI
+
+### a. Tujuan Pembelajaran
+1. Melalui pengamatan stimulus nyata, peserta didik mampu **memahami** konsep utama **${topic}** secara tepat dan terstruktur.
+2. Melalui investigasi kelompok pada LKPD, peserta didik mampu **mengaplikasikan** konsep **${topic}** untuk menyelesaikan persoalan kontekstual di lingkungan sekitar.
+3. Melalui refleksi terbimbing, peserta didik mampu **merefleksikan** manfaat penerapan **${topic}** bagi kehidupan sehari-hari.
+
+### b. Pemahaman Bermakna
+> Pemahaman yang utuh terhadap **${topic}** membekali peserta didik kemampuan menalar, mengambil keputusan bijak, dan menerapkan konsep **${subject}** secara nyata di lingkungan sekolah maupun rumah.
+
+### c. Pertanyaan Pemantik
+1. Mengapa pemahaman tentang **${topic}** sangat berpengaruh dalam aktivitas kita sehari-hari?
+2. Bagaimana cara terbaik membuktikan dan menerapkan konsep **${topic}** ketika menghadapi masalah nyata di sekitar kita?
+
+### d. Kegiatan Pembelajaran (Pembukaan — Kegiatan Inti — Penutup)
+
+| Tahapan & Prinsip | Aktivitas Pembelajaran Mendalam | Alokasi |
+| :--- | :--- | :--- |
+| **Pembukaan** *(Berkesadaran & Menggembirakan)* | Salam, doa, presensi, apersepsi mengaitkan pengalaman siswa dengan **${topic}**, penyampaian tujuan belajar, serta **Ice Breaking 2 menit** (Tepuk Fokus & Tebak Kata Kunci). | 15 Menit |
+| **Kegiatan Inti — 1. Memahami** *(Bermakna)* | Guru menyajikan fenomena/studi kasus **${topic}**. Siswa mengamati stimulus, mengidentifikasi masalah, dan berdiskusi berpasangan membaca bahan bacaan inti. | 25 Menit |
+| **Kegiatan Inti — 2. Mengaplikasi** *(Bermakna & Kolaboratif)* | Siswa berkelompok mengerjakan LKPD eksplorasi kontekstual, merancang solusi/model sederhana, mempresentasikan hasil temuan, dan saling menanggapi secara santun. | 30 Menit |
+| **Kegiatan Inti — 3. Merefleksi** *(Berkesadaran)* | Siswa menyimpulkan konsep inti dengan bahasa sendiri, mengisi jurnal refleksi singkat, dan menerima penguatan konseptual dari guru. | 10 Menit |
+| **Penutup** *(Menggembirakan)* | Penyimpulan bersama, umpan balik apresiatif, evaluasi cepat (exit ticket), penyampaian tindak lanjut pertemuan berikutnya, dan doa penutup. | 10 Menit |
+
+### e. Asesmen (Diagnostik — Formatif — Sumatif)
+
+| Jenis Asesmen | Teknik & Instrumen | Fokus Penilaian |
+| :--- | :--- | :--- |
+| **1. Asesmen Diagnostik** | Tanya jawab pemantik / kuis awal 3 butir | Mengetahui kesiapan belajar dan pengetahuan awal tentang **${topic}** |
+| **2. Asesmen Formatif** | Observasi diskusi kelompok & penilaian proses LKPD | Nalar kritis, keaktifan berkolaborasi, dan ketepatan langkah kerja |
+| **3. Asesmen Sumatif** | Soal evaluasi tertulis / penugasan produk + Rubrik KKTP | Ketercapaian Tujuan Pembelajaran di akhir lingkup materi |
+
+---
+
+## BAGIAN 3 — LAMPIRAN
+
+### a. Lembar Kerja Peserta Didik (LKPD)
+- **Judul Aktivitas**: Penyelidikan Kontekstual "${topic}"
+- **Petunjuk**: Bacalah skenario masalah bersama kelompokmu, amati data atau ilustrasi yang tersedia, tuliskan hasil analisis pada kolom kerja, dan presentasikan simpulan kelompok.
+- **Tugas Utama**: (1) Identifikasi fakta kunci stimulus; (2) Hubungkan konsep **${topic}** dengan solusi nyata; (3) Rumuskan simpulan refleksi kelompok.
+
+### b. Bahan Bacaan Guru dan Peserta Didik
+Ringkasan materi esensial **${topic}** pada mata pelajaran **${subject}** (${grade}) yang menghubungkan prinsip dasar dengan contoh penerapan konkret serta pelurusan miskonsepsi umum.
+
+### c. Glosarium
+- **Pembelajaran Mendalam (Deep Learning)**: Pendekatan belajar yang berfokus pada pemahaman konsep bermakna, aplikasi nyata, dan refleksi sadar.
+- **Pemahaman Bermakna**: Intisari konsep esensial yang relevan untuk jangka panjang di luar ruang kelas.
+- **Pertanyaan Pemantik**: Pertanyaan terbuka untuk memicu rasa ingin tahu dan berpikir tingkat tinggi.
+
+### d. Daftar Pustaka
+1. Kementerian Pendidikan, Kebudayaan, Riset, dan Teknologi. *Buku Panduan Guru dan Peserta Didik ${subject} ${grade} Kurikulum Merdeka*. Jakarta: Kemendikbudristek.
+2. Badan Standar, Kurikulum, dan Asesmen Pendidikan (BSKAP). *Panduan Pembelajaran dan Asesmen Kurikulum Merdeka*.`;
+  }
 
   // Full Exam Generator View fallback (handles all 9 question types, TKA SD/SMP/SMA, Kurikulum, Arab, Kisi-Kisi, Multi-Lembar & Kunci Jawaban Detail)
   if (

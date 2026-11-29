@@ -122,6 +122,21 @@
     display: block !important;
   }
 
+  body.printing-modul-ajar .modul-print-hide {
+    display: none !important;
+  }
+
+  body.printing-modul-ajar #ai-test-result-container {
+    width: 100% !important;
+    max-width: 100% !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    border: none !important;
+    border-radius: 0 !important;
+    box-shadow: none !important;
+    background: #ffffff !important;
+  }
+
   * {
     -webkit-print-color-adjust: exact !important;
     print-color-adjust: exact !important;

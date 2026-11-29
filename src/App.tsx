@@ -192,16 +192,18 @@ export default function App() {
       style={{ backgroundColor: activeTheme.appBackground }}
     >
       {/* Top Header */}
-      <Header
-        currentTheme={currentTheme}
-        onSearchClick={handleSearchFocus}
-        onOpenAbout={() => setCurrentTab('tentang')}
-        onOpenTemplates={() => setCurrentTab('template')}
-        onOpenExamGenerator={() => setCurrentTab('buat-soal')}
-      />
+      <div className={selectedCategory ? 'print:hidden' : undefined}>
+        <Header
+          currentTheme={currentTheme}
+          onSearchClick={handleSearchFocus}
+          onOpenAbout={() => setCurrentTab('tentang')}
+          onOpenTemplates={() => setCurrentTab('template')}
+          onOpenExamGenerator={() => setCurrentTab('buat-soal')}
+        />
+      </div>
 
       {/* Main Content Areas based on Tab */}
-      <main className="flex-1">
+      <main className={`flex-1 ${selectedCategory ? 'print:hidden' : ''}`}>
         {currentTab === 'beranda' && (
           <div className="space-y-6">
             {/* Hero Section with School Graphic, Students & 4 Stat Badges */}
