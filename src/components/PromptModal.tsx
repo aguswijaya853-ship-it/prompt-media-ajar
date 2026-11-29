@@ -99,6 +99,7 @@ interface PromptModalProps {
   currentTheme?: AppTheme;
   defaultAI?: TargetAI;
   defaultLevel?: EducationLevel;
+  onOpenExamGenerator?: () => void;
 }
 
 export const PromptModal: React.FC<PromptModalProps> = ({
@@ -109,6 +110,7 @@ export const PromptModal: React.FC<PromptModalProps> = ({
   currentTheme = 'forest-green',
   defaultAI = 'dola',
   defaultLevel = 'SD_FASE_B',
+  onOpenExamGenerator,
 }) => {
   const theme = APP_THEMES[currentTheme] || APP_THEMES['forest-green'];
   const isPresentasi = category.id === 'presentasi';
@@ -2346,14 +2348,29 @@ Format jawaban WAJIB HANYA berupa JSON string array tanpa markdown, contoh persi
                     </div>
 
                     {isKuis && (
-                      <button
-                        type="button"
-                        onClick={() => setActiveTab('workbook')}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-extrabold shadow-xs transition"
-                      >
-                        <FileSpreadsheet className="w-3.5 h-3.5" />
-                        <span>Pratinjau Workbook A4 &amp; Kunci →</span>
-                      </button>
+                      <div className="flex flex-wrap items-center gap-2">
+                        {onOpenExamGenerator && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onClose();
+                              onOpenExamGenerator();
+                            }}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold shadow-xs transition whitespace-nowrap"
+                          >
+                            <ClipboardList className="w-3.5 h-3.5" />
+                            <span>Buka Menu Buat Soal Lengkap (TKA &amp; Kisi-Kisi) →</span>
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => setActiveTab('workbook')}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-extrabold shadow-xs transition whitespace-nowrap"
+                        >
+                          <FileSpreadsheet className="w-3.5 h-3.5" />
+                          <span>Pratinjau Workbook A4 &amp; Kunci →</span>
+                        </button>
+                      </div>
                     )}
                   </div>
 

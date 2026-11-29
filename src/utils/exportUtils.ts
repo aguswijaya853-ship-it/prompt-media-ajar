@@ -1,6 +1,20 @@
 import html2canvas from 'html2canvas';
 import { jsPDF } from 'jspdf';
 
+export interface ExportKopMetadata {
+  enabled?: boolean;
+  institutionLine1?: string;
+  institutionLine2?: string;
+  schoolName?: string;
+  schoolAddress?: string;
+  examHeaderTitle?: string;
+  academicYear?: string;
+  durationText?: string;
+  teacherName?: string;
+  logoDataUrl?: string;
+  secondaryLogoDataUrl?: string;
+}
+
 export interface ExportMetadata {
   title: string;
   topic: string;
@@ -8,6 +22,7 @@ export interface ExportMetadata {
   gradeClass: string;
   categoryTitle?: string;
   targetAI?: string;
+  kopSoal?: ExportKopMetadata;
 }
 
 /**
@@ -171,7 +186,33 @@ export function exportToWordDoc(
 <body>
   <div class="Section1">
     <!-- Header -->
-    <table class="header-table">
+    ${
+      metadata.kopSoal?.enabled
+        ? `<table style="width: 100%; border-collapse: collapse; border-bottom: 3px double #0f172a; margin-bottom: 12px; padding-bottom: 8px;">
+      <tr>
+        ${
+          metadata.kopSoal.logoDataUrl
+            ? `<td style="width: 72px; text-align: center; vertical-align: middle;"><img src="${metadata.kopSoal.logoDataUrl}" width="64" height="64" style="object-fit: contain;" /></td>`
+            : ''
+        }
+        <td style="text-align: center; vertical-align: middle; padding: 4px 8px;">
+          ${metadata.kopSoal.institutionLine1 ? `<div style="font-size: 9.5pt; font-weight: bold; text-transform: uppercase; color: #334155;">${metadata.kopSoal.institutionLine1}</div>` : ''}
+          ${metadata.kopSoal.institutionLine2 ? `<div style="font-size: 10.5pt; font-weight: bold; text-transform: uppercase; color: #1e293b;">${metadata.kopSoal.institutionLine2}</div>` : ''}
+          <div style="font-size: 14.5pt; font-weight: bold; text-transform: uppercase; color: #0f172a; margin: 2px 0;">${metadata.kopSoal.schoolName || metadata.categoryTitle || 'SATUAN PENDIDIKAN'}</div>
+          ${metadata.kopSoal.schoolAddress ? `<div style="font-size: 8.5pt; color: #475569;">${metadata.kopSoal.schoolAddress}</div>` : ''}
+        </td>
+        ${
+          metadata.kopSoal.secondaryLogoDataUrl
+            ? `<td style="width: 72px; text-align: center; vertical-align: middle;"><img src="${metadata.kopSoal.secondaryLogoDataUrl}" width="64" height="64" style="object-fit: contain;" /></td>`
+            : ''
+        }
+      </tr>
+    </table>
+    <div style="text-align: center; margin-bottom: 12px;">
+      <div style="font-size: 12pt; font-weight: bold; text-transform: uppercase; color: #0f172a;">${metadata.kopSoal.examHeaderTitle || metadata.title}</div>
+      <div style="font-size: 9.5pt; color: #334155;">Mata Pelajaran: <b>${metadata.subject}</b> | Kelas: <b>${metadata.gradeClass}</b> | Tahun Ajaran: <b>${metadata.kopSoal.academicYear || '2026/2027'}</b> | Waktu: <b>${metadata.kopSoal.durationText || '90 Menit'}</b></div>
+    </div>`
+        : `<table class="header-table">
       <tr>
         <td style="width: 80%;">
           <div style="font-size: 9.5pt; font-weight: bold; color: #047857; text-transform: uppercase; letter-spacing: 1px;">
@@ -194,7 +235,8 @@ export function exportToWordDoc(
           </div>
         </td>
       </tr>
-    </table>
+    </table>`
+    }
 
     <!-- Student Identity Box -->
     <table class="identity-table">
@@ -264,6 +306,284 @@ export function exportToWordDoc(
   URL.revokeObjectURL(url);
 }
 
+let sharedColorCanvasCtx: CanvasRenderingContext2D | null = null;
+const colorConversionCache = new Map<string, string>();
+
+function getColorSamplerCtx(): CanvasRenderingContext2D | null {
+  if (!sharedColorCanvasCtx && typeof document !== 'undefined') {
+    const canvas = document.createElement('canvas');
+    canvas.width = 1;
+    canvas.height = 1;
+    sharedColorCanvasCtx = canvas.getContext('2d', { willReadFrequently: true });
+  }
+  return sharedColorCanvasCtx;
+}
+
+function cssColorFunctionToRgba(colorExpr: string): string {
+  const key = colorExpr.trim();
+  const cached = colorConversionCache.get(key);
+  if (cached) return cached;
+
+  if (/var\(|currentcolor/i.test(key)) {
+    return 'rgba(100, 116, 139, 0.25)';
+  }
+
+  const ctx = getColorSamplerCtx();
+  if (!ctx) return 'rgba(15, 23, 42, 1)';
+
+  ctx.clearRect(0, 0, 1, 1);
+  // Reset fillStyle to a known sentinel so invalid expressions don't leak previous color
+  ctx.fillStyle = '#000001';
+  ctx.fillStyle = key;
+  // If browser failed to parse key, test transparency fallback
+  if (ctx.fillStyle === '#000001' && !key.includes('000001')) {
+    ctx.fillStyle = 'rgba(0, 0, 0, 0)';
+    ctx.fillStyle = key;
+  }
+  ctx.fillRect(0, 0, 1, 1);
+  const data = ctx.getImageData(0, 0, 1, 1).data;
+  const alpha = Number((data[3] / 255).toFixed(3));
+  const normalized =
+    alpha >= 0.999
+      ? `rgb(${data[0]}, ${data[1]}, ${data[2]})`
+      : `rgba(${data[0]}, ${data[1]}, ${data[2]}, ${alpha})`;
+
+  colorConversionCache.set(key, normalized);
+  return normalized;
+}
+
+function replaceBalancedColorFunctions(
+  input: string,
+  rootVars: Record<string, string>
+): string {
+  if (!input) return input;
+
+  // Resolve CSS var(--...) references up to 3 passes when vars are known
+  let resolved = input;
+  if (resolved.includes('var(')) {
+    for (let pass = 0; pass < 3; pass++) {
+      const next = resolved.replace(
+        /var\(\s*(--[a-zA-Z0-9_-]+)\s*(?:,\s*([^)]+))?\)/g,
+        (_m, varName: string, fallback?: string) => {
+          if (rootVars[varName]) return rootVars[varName];
+          return fallback ? fallback.trim() : 'rgba(100, 116, 139, 0.2)';
+        }
+      );
+      if (next === resolved) break;
+      resolved = next;
+    }
+  }
+
+  const targetPrefixes = ['oklch(', 'oklab(', 'color-mix(', 'lch(', 'lab(', 'color('];
+  let out = '';
+  let i = 0;
+  const lower = resolved.toLowerCase();
+
+  while (i < resolved.length) {
+    let matchedPrefix: string | null = null;
+    for (const prefix of targetPrefixes) {
+      if (lower.startsWith(prefix, i)) {
+        // Ensure it's not part of another identifier (e.g. my-color() )
+        const prevChar = i > 0 ? resolved[i - 1] : '';
+        if (!/[a-zA-Z0-9_-]/.test(prevChar)) {
+          matchedPrefix = prefix;
+          break;
+        }
+      }
+    }
+
+    if (!matchedPrefix) {
+      out += resolved[i];
+      i++;
+      continue;
+    }
+
+    // Walk balanced parentheses from the opening '(' of matchedPrefix
+    const openIdx = i + matchedPrefix.length - 1;
+    let depth = 0;
+    let endIdx = openIdx;
+    while (endIdx < resolved.length) {
+      const ch = resolved[endIdx];
+      if (ch === '(') depth++;
+      else if (ch === ')') {
+        depth--;
+        if (depth === 0) break;
+      }
+      endIdx++;
+    }
+
+    if (depth === 0 && endIdx < resolved.length) {
+      const fullExpr = resolved.slice(i, endIdx + 1);
+      out += cssColorFunctionToRgba(fullExpr);
+      i = endIdx + 1;
+    } else {
+      out += resolved[i];
+      i++;
+    }
+  }
+
+  // Strip modern CSS gradient color-space interpolation keywords unsupported by html2canvas
+  return out.replace(
+    /\s+in\s+(?:oklab|oklch|srgb-linear|srgb|display-p3|hsl|hwb|lab|lch)(?=\s*(?:,|to\s))/gi,
+    ''
+  );
+}
+
+function collectRootCssVariables(): Record<string, string> {
+  const vars: Record<string, string> = {};
+  try {
+    const rootStyle = window.getComputedStyle(document.documentElement);
+    for (let i = 0; i < rootStyle.length; i++) {
+      const prop = rootStyle[i];
+      if (prop.startsWith('--')) {
+        const val = rootStyle.getPropertyValue(prop).trim();
+        if (val) vars[prop] = val;
+      }
+    }
+  } catch {}
+
+  try {
+    for (const sheet of Array.from(document.styleSheets)) {
+      let rules: CSSRuleList | undefined;
+      try {
+        rules = sheet.cssRules;
+      } catch {
+        continue;
+      }
+      if (!rules) continue;
+      for (const rule of Array.from(rules)) {
+        if (rule instanceof CSSStyleRule && (rule.selectorText === ':root' || rule.selectorText.includes(':root'))) {
+          for (let i = 0; i < rule.style.length; i++) {
+            const prop = rule.style[i];
+            if (prop.startsWith('--')) {
+              const val = rule.style.getPropertyValue(prop).trim();
+              if (val && !vars[prop]) vars[prop] = val;
+            }
+          }
+        }
+      }
+    }
+  } catch {}
+
+  return vars;
+}
+
+const COMPUTED_COLOR_PROPS = [
+  'color',
+  'backgroundColor',
+  'backgroundImage',
+  'borderTopColor',
+  'borderRightColor',
+  'borderBottomColor',
+  'borderLeftColor',
+  'outlineColor',
+  'textDecorationColor',
+  'boxShadow',
+  'fill',
+  'stroke',
+] as const;
+
+async function captureElementToCanvas(element: HTMLElement): Promise<HTMLCanvasElement> {
+  const rootVars = collectRootCssVariables();
+
+  // Snapshot resolved computed styles from the live DOM before cloning
+  const liveNodes = [element, ...Array.from(element.querySelectorAll('*'))];
+  const liveStyles = liveNodes.map((node) => {
+    const cs = window.getComputedStyle(node);
+    const snapshot: Partial<Record<(typeof COMPUTED_COLOR_PROPS)[number], string>> = {};
+    for (const prop of COMPUTED_COLOR_PROPS) {
+      const rawVal = cs[prop];
+      if (!rawVal || rawVal === 'none') continue;
+      if (/oklch|oklab|color-mix|lch\(|lab\(|color\(/i.test(rawVal)) {
+        snapshot[prop] = replaceBalancedColorFunctions(rawVal, rootVars);
+      } else if (prop !== 'backgroundImage' && prop !== 'boxShadow') {
+        snapshot[prop] = rawVal;
+      }
+    }
+    return snapshot;
+  });
+
+  const docRootColor = replaceBalancedColorFunctions(
+    window.getComputedStyle(document.documentElement).color || 'rgb(15, 23, 42)',
+    rootVars
+  );
+  const docBodyColor = replaceBalancedColorFunctions(
+    window.getComputedStyle(document.body).color || 'rgb(15, 23, 42)',
+    rootVars
+  );
+
+  return html2canvas(element, {
+    scale: 2,
+    useCORS: true,
+    backgroundColor: '#ffffff',
+    logging: false,
+    scrollX: 0,
+    scrollY: 0,
+    onclone: (clonedDoc, clonedEl) => {
+      // 1. Replace all cloned stylesheets with oklch-free CSS rules
+      try {
+        const sanitizedCssChunks: string[] = [];
+        for (const sheet of Array.from(document.styleSheets)) {
+          let rules: CSSRuleList | undefined;
+          try {
+            rules = sheet.cssRules;
+          } catch {
+            continue;
+          }
+          if (!rules) continue;
+          const chunk = Array.from(rules)
+            .map((r) => r.cssText)
+            .join('\n');
+          sanitizedCssChunks.push(replaceBalancedColorFunctions(chunk, rootVars));
+        }
+
+        // Remove original <style> and <link rel="stylesheet"> so html2canvas never parses raw oklch()
+        clonedDoc
+          .querySelectorAll('style, link[rel="stylesheet"]')
+          .forEach((node) => node.remove());
+
+        if (sanitizedCssChunks.length > 0) {
+          const safeStyle = clonedDoc.createElement('style');
+          safeStyle.textContent = sanitizedCssChunks.join('\n');
+          clonedDoc.head.appendChild(safeStyle);
+        }
+      } catch {
+        // Fallback: sanitize existing inline <style> tags directly
+        clonedDoc.querySelectorAll('style').forEach((styleEl) => {
+          if (styleEl.textContent) {
+            styleEl.textContent = replaceBalancedColorFunctions(styleEl.textContent, rootVars);
+          }
+        });
+      }
+
+      // Ensure cloned root & body have standard rgb colors
+      if (clonedDoc.documentElement) {
+        clonedDoc.documentElement.style.color = docRootColor;
+        clonedDoc.documentElement.style.backgroundColor = '#ffffff';
+      }
+      if (clonedDoc.body) {
+        clonedDoc.body.style.color = docBodyColor;
+        clonedDoc.body.style.backgroundColor = '#ffffff';
+      }
+
+      // 2. Apply normalized computed color overrides onto cloned target elements
+      const clonedNodes = [clonedEl, ...Array.from(clonedEl.querySelectorAll('*'))];
+      clonedNodes.forEach((cNode, idx) => {
+        const snap = liveStyles[idx];
+        if (!snap) return;
+        const styleTarget = (cNode as HTMLElement | SVGElement).style;
+        if (!styleTarget) return;
+        for (const prop of COMPUTED_COLOR_PROPS) {
+          const val = snap[prop];
+          if (val) {
+            (styleTarget as any)[prop] = val;
+          }
+        }
+      });
+    },
+  });
+}
+
 /**
  * 2. Export DOM element as Photo / Image (.png) with crisp high resolution (2x retina scale)
  */
@@ -276,14 +596,7 @@ export async function exportToImage(
   element.style.transform = 'none';
 
   try {
-    const canvas = await html2canvas(element, {
-      scale: 2,
-      useCORS: true,
-      backgroundColor: '#ffffff',
-      logging: false,
-      scrollX: 0,
-      scrollY: 0,
-    });
+    const canvas = await captureElementToCanvas(element);
 
     const mimeType = format === 'jpeg' ? 'image/jpeg' : 'image/png';
     const dataUrl = canvas.toDataURL(mimeType, 0.95);
@@ -329,14 +642,7 @@ export async function exportToPdf(
       let isFirstPdfPage = true;
 
       for (const pageEl of a4Pages) {
-        const canvas = await html2canvas(pageEl, {
-          scale: 2,
-          useCORS: true,
-          backgroundColor: '#ffffff',
-          logging: false,
-          scrollX: 0,
-          scrollY: 0,
-        });
+        const canvas = await captureElementToCanvas(pageEl);
 
         const imgData = canvas.toDataURL('image/png');
         const naturalHeight = (canvas.height * contentWidth) / canvas.width;
@@ -358,12 +664,7 @@ export async function exportToPdf(
         }
       }
     } else {
-      const canvas = await html2canvas(element, {
-        scale: 2,
-        useCORS: true,
-        backgroundColor: '#ffffff',
-        logging: false,
-      });
+      const canvas = await captureElementToCanvas(element);
 
       const imgData = canvas.toDataURL('image/png');
       const contentHeight = (canvas.height * contentWidth) / canvas.width;

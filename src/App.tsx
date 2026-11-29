@@ -9,6 +9,7 @@ import { TemplatesView } from './components/TemplatesView';
 import { AboutView } from './components/AboutView';
 import { SettingsView } from './components/SettingsView';
 import { BottomNav, NavTab } from './components/BottomNav';
+import { ExamGeneratorView } from './components/ExamGeneratorView';
 import { MEDIA_CATEGORIES } from './data/mediaTypes';
 import { MediaCategory, SavedPrompt, PresetTemplate, TargetAI, EducationLevel, AppTheme } from './types';
 import { APP_THEMES } from './data/themes';
@@ -18,8 +19,8 @@ import {
   Trophy,
   ArrowRight,
   Sparkles,
-  Filter,
-  CheckCircle2,
+  FilePlus2,
+  ClipboardCheck,
 } from 'lucide-react';
 
 const STORAGE_FAVORITES_KEY = 'media_ajar_saved_prompts_v1';
@@ -27,7 +28,21 @@ const STORAGE_PREFS_KEY = 'media_ajar_user_prefs_v1';
 const STORAGE_THEME_KEY = 'media_ajar_theme_v1';
 
 export default function App() {
-  const [currentTab, setCurrentTab] = useState<NavTab>('beranda');
+  const [initialShareId, setInitialShareId] = useState<string | null>(() => {
+    try {
+      const params = new URLSearchParams(window.location.search);
+      return params.get('examShare');
+    } catch {
+      return null;
+    }
+  });
+  const [currentTab, setCurrentTab] = useState<NavTab>(() => {
+    try {
+      const params = new URLSearchParams(window.location.search);
+      if (params.get('examShare')) return 'buat-soal';
+    } catch {}
+    return 'beranda';
+  });
   const [selectedCategory, setSelectedCategory] = useState<MediaCategory | null>(null);
   const [selectedTipCategoryId, setSelectedTipCategoryId] = useState<string>(MEDIA_CATEGORIES[0].id);
   const [searchQuery, setSearchQuery] = useState<string>('');
@@ -160,7 +175,7 @@ export default function App() {
 
   return (
     <div
-      className="min-h-screen text-slate-800 pb-24 flex flex-col font-sans transition-colors duration-300"
+      className="min-h-screen text-slate-800 pb-24 print:pb-0 flex flex-col font-sans transition-colors duration-300"
       style={{ backgroundColor: activeTheme.appBackground }}
     >
       {/* Top Header */}
@@ -169,6 +184,7 @@ export default function App() {
         onSearchClick={handleSearchFocus}
         onOpenAbout={() => setCurrentTab('tentang')}
         onOpenTemplates={() => setCurrentTab('template')}
+        onOpenExamGenerator={() => setCurrentTab('buat-soal')}
       />
 
       {/* Main Content Areas based on Tab */}
@@ -182,7 +198,40 @@ export default function App() {
                 // Open first category (Presentasi) or prompt chooser
                 setSelectedCategory(MEDIA_CATEGORIES[0]);
               }}
+              onOpenExamGenerator={() => setCurrentTab('buat-soal')}
             />
+
+            {/* Featured Menu Membuat Soal Lengkap Banner */}
+            <div className="max-w-5xl mx-auto px-4">
+              <div className="bg-gradient-to-r from-emerald-600 via-teal-600 to-emerald-700 rounded-2xl p-4 sm:p-5 text-white shadow-md border border-emerald-400/40 flex flex-col md:flex-row md:items-center justify-between gap-4">
+                <div className="flex items-start sm:items-center gap-3.5">
+                  <div className="w-12 h-12 rounded-2xl bg-white/15 border border-white/25 flex items-center justify-center shrink-0 shadow-xs">
+                    <ClipboardCheck className="w-6 h-6 text-amber-300" />
+                  </div>
+                  <div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h2 className="text-base sm:text-lg font-black tracking-tight text-white">
+                        Menu Membuat Soal Lengkap (Otomatis &amp; Terstruktur)
+                      </h2>
+                      <span className="px-2 py-0.5 rounded-md bg-amber-300 text-amber-950 text-[10px] font-black uppercase tracking-wide">
+                        Rekomendasi Claude AI
+                      </span>
+                    </div>
+                    <p className="text-xs sm:text-[13px] text-emerald-50/95 font-medium mt-1 leading-relaxed">
+                      Tersedia Quick Preset <strong>TKA SD, SMP &amp; SMA</strong>, ANBK, Kurikulum Merdeka/KBC/K13, 9 tipe soal, materi PDF/TXT, Kisi-Kisi, Kunci Jawaban &amp; Gambar siap cetak A4.
+                    </p>
+                  </div>
+                </div>
+                <button
+                  onClick={() => setCurrentTab('buat-soal')}
+                  className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-full bg-white text-emerald-800 hover:bg-amber-50 font-black text-xs sm:text-sm shadow-sm transition active:scale-95 whitespace-nowrap shrink-0"
+                >
+                  <FilePlus2 className="w-4 h-4 shrink-0" />
+                  <span>Buka Menu Buat Soal</span>
+                  <ArrowRight className="w-4 h-4 shrink-0" />
+                </button>
+              </div>
+            </div>
 
             {/* Section: Pilih Jenis Media Ajar */}
             <div className="max-w-5xl mx-auto px-4">
@@ -309,6 +358,23 @@ export default function App() {
           </div>
         )}
 
+        {currentTab === 'buat-soal' && (
+          <ExamGeneratorView
+            currentTheme={currentTheme}
+            defaultAI={defaultAI}
+            initialShareId={initialShareId}
+            onClearInitialShare={() => {
+              setInitialShareId(null);
+              try {
+                const url = new URL(window.location.href);
+                url.searchParams.delete('examShare');
+                window.history.replaceState({}, '', url.toString());
+              } catch {}
+            }}
+            onSaveToFavorites={handleSaveFavorite}
+          />
+        )}
+
         {currentTab === 'favorit' && (
           <FavoritesView
             favorites={favorites}
@@ -350,6 +416,7 @@ export default function App() {
           currentTheme={currentTheme}
           defaultAI={defaultAI}
           defaultLevel={defaultLevel}
+          onOpenExamGenerator={() => setCurrentTab('buat-soal')}
         />
       )}
 

@@ -4,13 +4,20 @@
   @media print {
     @page {
       size: A4 portrait;
-      margin: 8mm;
+      margin: 10mm 10mm 12mm 10mm;
     }
 
-    body {
+    html,
+    body,
+    #root {
       background: white !important;
-      color: black !important;
-      font-size: 11pt !important;
+      color: #0f172a !important;
+      font-size: 10.5pt !important;
+      height: auto !important;
+      min-height: 0 !important;
+      overflow: visible !important;
+      margin: 0 !important;
+      padding: 0 !important;
       -webkit-print-color-adjust: exact !important;
       print-color-adjust: exact !important;
     }
@@ -40,20 +47,39 @@
     }
 
     .a4-print-page {
-      break-inside: avoid-page;
-      page-break-inside: avoid;
       width: 100% !important;
-      min-height: 277mm !important;
+      min-height: auto !important;
       box-shadow: none !important;
       border: none !important;
       border-radius: 0 !important;
       margin: 0 !important;
-      padding: 6mm 8mm !important;
+      padding: 0 !important;
+      background: white !important;
+      overflow: visible !important;
     }
 
-    .a4-print-break {
+    .a4-print-page + .a4-print-page {
+      break-before: page;
+      page-break-before: always;
+    }
+
+    thead {
+      display: table-header-group;
+    }
+
+    .question-print-card,
+    tr {
+      break-inside: avoid;
+      page-break-inside: avoid;
+    }
+
+    .a4-print-break:not(:last-child) {
       break-after: page;
       page-break-after: always;
+    }
+
+    .print-bundle-only {
+      display: block !important;
     }
 
     /* Keep background colors and borders visible in print */

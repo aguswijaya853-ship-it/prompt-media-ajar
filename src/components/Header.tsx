@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Search, Menu, X, Sparkles, BookOpen, Heart, HelpCircle, Share2, Check } from 'lucide-react';
+import { Search, Menu, X, Sparkles, BookOpen, Heart, HelpCircle, Share2, Check, FilePlus2 } from 'lucide-react';
 import { AppTheme } from '../types';
 import { APP_THEMES } from '../data/themes';
 
@@ -8,6 +8,7 @@ interface HeaderProps {
   onSearchClick: () => void;
   onOpenAbout: () => void;
   onOpenTemplates: () => void;
+  onOpenExamGenerator?: () => void;
 }
 
 export const Header: React.FC<HeaderProps> = ({
@@ -15,6 +16,7 @@ export const Header: React.FC<HeaderProps> = ({
   onSearchClick,
   onOpenAbout,
   onOpenTemplates,
+  onOpenExamGenerator,
 }) => {
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
@@ -91,7 +93,19 @@ export const Header: React.FC<HeaderProps> = ({
       {/* Dropdown / Drawer Menu */}
       {drawerOpen && (
         <div className="border-t border-white/10 bg-slate-900/95 backdrop-blur-md text-white px-4 py-3 transition animate-in fade-in slide-in-from-top-2">
-          <div className="max-w-5xl mx-auto grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs font-medium">
+          <div className="max-w-5xl mx-auto grid grid-cols-2 sm:grid-cols-5 gap-2 text-xs font-medium">
+            {onOpenExamGenerator && (
+              <button
+                onClick={() => {
+                  onOpenExamGenerator();
+                  setDrawerOpen(false);
+                }}
+                className="flex items-center gap-2 px-3 py-2.5 rounded-lg bg-emerald-500/25 hover:bg-emerald-500/35 border border-emerald-400/30 text-left transition"
+              >
+                <FilePlus2 className="w-4 h-4 text-emerald-300 shrink-0" />
+                <span className="font-bold">Menu Buat Soal</span>
+              </button>
+            )}
             <button
               onClick={() => {
                 onOpenTemplates();

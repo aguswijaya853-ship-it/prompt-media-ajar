@@ -1,6 +1,8 @@
 import express from 'express';
 import dotenv from 'dotenv';
 import path from 'path';
+import fs from 'fs';
+import crypto from 'crypto';
 import { fileURLToPath } from 'url';
 import { GoogleGenAI } from '@google/genai';
 
@@ -12,7 +14,49 @@ const __dirname = path.dirname(__filename);
 const app = express();
 const port = parseInt(process.env.PORT || '3000', 10);
 
-app.use(express.json());
+app.use(express.json({ limit: '4mb' }));
+
+// Persistent share storage for Exam Collaboration links
+const EXAM_SHARES_FILE = '/tmp/exam-shares-store.json';
+
+interface SharedExamRecord {
+  id: string;
+  createdAt: number;
+  title: string;
+  sharedBy: string;
+  schoolName: string;
+  subject: string;
+  gradeLabel: string;
+  assessmentType: string;
+  configSnapshot: any;
+  fullPrompt: string;
+  generatedOutput: string;
+}
+
+function loadExamSharesMap(): Record<string, SharedExamRecord> {
+  try {
+    if (fs.existsSync(EXAM_SHARES_FILE)) {
+      const raw = fs.readFileSync(EXAM_SHARES_FILE, 'utf-8');
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object') return parsed;
+    }
+  } catch (err) {
+    console.warn('[ExamShare] Failed reading store:', err);
+  }
+  return {};
+}
+
+function saveExamSharesMap(map: Record<string, SharedExamRecord>) {
+  try {
+    const entries = Object.entries(map)
+      .sort((a, b) => (b[1]?.createdAt || 0) - (a[1]?.createdAt || 0))
+      .slice(0, 300);
+    const trimmed = Object.fromEntries(entries);
+    fs.writeFileSync(EXAM_SHARES_FILE, JSON.stringify(trimmed), 'utf-8');
+  } catch (err) {
+    console.warn('[ExamShare] Failed writing store:', err);
+  }
+}
 
 // Initialize Google Gen AI client on the server
 const getGenAIClient = () => {
@@ -93,6 +137,336 @@ function generateEducationalFallback(prompt: string, _systemInstruction?: string
     /(?:Tingkat(?: & Sasaran)?(?: Peserta Didik)?|Sesuaikan dengan jenjang)\s*:\s*([^\n]+)/i,
     'Kurikulum Merdeka'
   );
+
+  // Full Exam Generator View fallback (handles all 9 question types, TKA SD/SMP/SMA, Kurikulum, Arab, Kisi-Kisi, Multi-Lembar & Kunci Jawaban Detail)
+  if (
+    prompt.includes('[KONFIGURASI SOAL & ASESMEN]') ||
+    prompt.includes('Sebaran Bentuk Soal')
+  ) {
+    const curriculum = extractPromptField(prompt, /Kurikulum Acuan\s*:\s*([^\n]+)/i, 'Kurikulum Merdeka');
+    const jenisAsesmen = extractPromptField(prompt, /Jenis Asesmen\s*:\s*([^\n]+)/i, 'Asesmen Sumatif / TKA');
+    const teacher = extractPromptField(prompt, /Nama Guru \/ Penyusun\s*:\s*([^\n]+)/i, 'Guru Mata Pelajaran');
+    const school = extractPromptField(prompt, /Nama Sekolah \/ Madrasah\s*:\s*([^\n]+)/i, 'Sekolah Indonesia');
+    const stageClass = extractPromptField(prompt, /Jenjang \/ Kelas\s*:\s*([^\n]+)/i, grade);
+    const language = extractPromptField(prompt, /Bahasa Pengantar Soal\s*:\s*([^\n]+)/i, 'Bahasa Indonesia');
+    const tpText = extractPromptField(prompt, /Tujuan Pembelajaran\s*:\s*([^\n]+)/i, `Peserta didik mampu menganalisis dan menerapkan konsep ${topic}.`);
+    const layoutModeText = extractPromptField(prompt, /Mode Tampilan Lembar Soal\s*:\s*([^\n]+)/i, 'Lembar Soal Bergambar Ilustratif A4 (Gaya LKS / Canva Edukasi)');
+    const totalMatch = prompt.match(/Jumlah Total Butir Soal\s*:\s*(\d+)/i);
+    const totalQuestions = Math.min(Math.max(totalMatch ? parseInt(totalMatch[1], 10) : 10, 1), 60);
+    const visualCountMatch = prompt.match(/Jumlah Soal Bergambar \/ Visual\s*:\s*(\d+)/i);
+    const visualCount = Math.min(Math.max(visualCountMatch ? parseInt(visualCountMatch[1], 10) : 1, 0), totalQuestions);
+    const designStyle = extractPromptField(
+      prompt,
+      /Gaya Desain Gambar Terpilih\s*:\s*([^\n]+)/i,
+      '1. Canva Edukasi (Ceria, Ilustratif, Ramah Anak)'
+    );
+    const visualDirective = extractPromptField(
+      prompt,
+      /Arahan Gaya Visual Wajib\s*:\s*([^\n]+)/i,
+      'Canva educational illustration style, cheerful pastel colors, clean print-ready A4 contrast'
+    );
+
+    const parseTypeCount = (label: RegExp, def = 0): number => {
+      const m = prompt.match(label);
+      return m ? parseInt(m[1], 10) || 0 : def;
+    };
+
+    const pgCount = parseTypeCount(/Pilihan Ganda[^:\n]*:\s*(\d+)/i, 0);
+    const isianCount = parseTypeCount(/Isian Singkat\s*:\s*(\d+)/i, 0);
+    const essayCount = parseTypeCount(/Essay \/ Uraian\s*:\s*(\d+)/i, 0);
+    const pgkCount = parseTypeCount(/PG Kompleks[^:\n]*:\s*(\d+)/i, 0);
+    const bsCount = parseTypeCount(/Benar\s*\/\s*Salah\s*:\s*(\d+)/i, 0);
+    const matchCount = parseTypeCount(/Menjodohkan\s*:\s*(\d+)/i, 0);
+    const orderCount = parseTypeCount(/Urutan[^:\n]*:\s*(\d+)/i, 0);
+    const tableCount = parseTypeCount(/Isi Tabel[^:\n]*:\s*(\d+)/i, 0);
+    const sebabCount = parseTypeCount(/Sebab-Akibat[^:\n]*:\s*(\d+)/i, 0);
+
+    const isArabic = /arab/i.test(language);
+    const optCountMatch = prompt.match(/Pilihan Ganda\s*\((\d+)\s*Opsi/i);
+    const optCount = optCountMatch ? Math.min(Math.max(parseInt(optCountMatch[1], 10), 3), 5) : 4;
+    const allLetters = ['A', 'B', 'C', 'D', 'E'].slice(0, optCount);
+    const cogLevels = ['C2', 'C3', 'C4', 'C5'];
+
+    const refMatch = prompt.match(/"""\n([\s\S]*?)\n"""/);
+    const refSentences = refMatch?.[1]
+      ? refMatch[1]
+          .split(/(?<=[.!?])\s+|\n+/)
+          .map((s) => s.trim())
+          .filter((s) => s.length > 20)
+      : [];
+
+    const subAngles = [
+      `konsep dasar dan unsur utama dalam ${topic}`,
+      `proses kerja dan hubungan sebab-akibat pada ${topic}`,
+      `penerapan ${topic} dalam permasalahan kehidupan sehari-hari`,
+      `analisis data pengamatan dan perbandingan komponen ${topic}`,
+      `evaluasi dampak dan pemecahan masalah berbasis ${topic}`,
+    ];
+
+    interface GenItem {
+      no: number;
+      typeLabel: string;
+      cog: string;
+      scoreWeight: number;
+      indicator: string;
+      body: string;
+      key: string;
+      coreConcept: string;
+      stepAnalysis: string;
+      distractorNotes: string;
+      visualLabel?: string;
+    }
+
+    const items: GenItem[] = [];
+    let cursor = 1;
+
+    const pushItems = (
+      count: number,
+      typeLabel: string,
+      scoreWeight: number,
+      builder: (idx: number, no: number, cog: string, angle: string, refQuote: string) => Omit<GenItem, 'no' | 'typeLabel' | 'cog' | 'scoreWeight'>
+    ) => {
+      const rolePool = ['Ilustrasi Edukatif', 'Diagram & Grafik Data', 'Peta Konsep Visual'];
+      for (let i = 0; i < count; i++) {
+        const no = cursor++;
+        const cog = cogLevels[(no - 1) % cogLevels.length];
+        const angle = subAngles[(no - 1) % subAngles.length];
+        const refQuote = refSentences.length > 0 ? refSentences[(no - 1) % refSentences.length] : '';
+        const visualLabel =
+          no <= visualCount ? `${rolePool[(no - 1) % rolePool.length]} — ${designStyle}` : undefined;
+        const built = builder(i, no, cog, angle, refQuote);
+        const visualTag = visualLabel
+          ? `\n> **[STIMULUS GAMBAR — ${visualLabel}]**: Amati ilustrasi/diagram mengenai "${topic}" dengan gaya "${designStyle}" sebelum memilih jawaban.`
+          : '';
+        items.push({
+          no,
+          typeLabel,
+          cog,
+          scoreWeight,
+          visualLabel,
+          ...built,
+          body: visualTag ? built.body.replace('\n', `${visualTag}\n`) : built.body,
+        });
+      }
+    };
+
+    const pgScenarios = [
+      (t: string, a: string, q: string) =>
+        `${q ? `Bacalah kutipan berikut: "${q}" ` : ''}Berdasarkan kajian ${a}, kesimpulan yang paling tepat menggambarkan mekanisme utama "${t}" adalah ....`,
+      (t: string, a: string, q: string) =>
+        `${q ? `Diketahui fakta: "${q}" ` : ''}Dalam situasi pembelajaran nyata di ${stageClass}, tindakan atau konsep yang paling sesuai untuk menerapkan ${a} pada materi "${t}" adalah ....`,
+      (t: string, a: string) =>
+        `Perhatikan data perbandingan unsur pada materi "${t}" (${a}). Faktor penentu utama yang membedakan keberhasilan proses tersebut adalah ....`,
+      (t: string, a: string) =>
+        `Apabila salah satu variabel pendukung dalam "${t}" mengalami gangguan, dampak paling logis ditinjau dari ${a} adalah ....`,
+    ];
+
+    pushItems(pgCount, 'Pilihan Ganda', 2, (i, no, cog, angle, refQuote) => {
+      const keyLetter = allLetters[i % allLetters.length];
+      const stemBuilder = pgScenarios[i % pgScenarios.length];
+      const stem = isArabic
+        ? `اقرأ النص التالي حول "${topic}" (${angle})، ثم اختر الإجابة الصحيحة!`
+        : stemBuilder(topic, angle, refQuote);
+
+      const distractorPool = [
+        `Pernyataan yang menukar posisi fungsi penyebab dan akibat dalam proses "${topic}".`,
+        `Kesimpulan parsial yang hanya berlaku pada kondisi khusus tanpa memenuhi prinsip inti ${subject}.`,
+        `Anggapan keliru yang mengabaikan keterkaitan antarvariabel pada ${angle}.`,
+        `Generalisasi berlebihan yang tidak didukung bukti pengamatan pada materi "${topic}".`,
+      ];
+
+      let dCursor = 0;
+      const opts = allLetters.map((ltr) => {
+        if (ltr === keyLetter) {
+          return isArabic
+            ? `${ltr}. التحليل الصحيح والدقيق لمفهوم "${topic}" وفق معايير ${subject}`
+            : `${ltr}. Keterkaitan langsung antara prinsip inti "${topic}" dengan bukti pengamatan serta penerapannya secara runtut pada ${subject}.`;
+        }
+        const dText = distractorPool[dCursor % distractorPool.length];
+        dCursor++;
+        return isArabic ? `${ltr}. خيار تمويهي غير دقيق لموضوع "${topic}"` : `${ltr}. ${dText}`;
+      });
+
+      const wrongLetters = allLetters.filter((l) => l !== keyLetter).join(', ');
+      return {
+        indicator: `Menganalisis ${angle} pada materi ${topic} (${cog})`,
+        body: `**Soal ${no}. [Pilihan Ganda — ${cog} · Bobot 2]**\n${stem}\n${opts.join('\n')}`,
+        key: `**${keyLetter}**`,
+        coreConcept: `Prinsip utama ${angle} dalam ${topic}.`,
+        stepAnalysis: `(1) Identifikasi kata kunci stimulus soal #${no}; (2) Hubungkan dengan hukum/konsep dasar "${topic}"; (3) Cocokkan bukti logis sehingga opsi ${keyLetter} terbukti akurat.`,
+        distractorNotes: `Opsi ${wrongLetters} kurang tepat karena memuat penukaran sebab-akibat, generalisasi parsial, atau mengabaikan bukti utama.`,
+      };
+    });
+
+    pushItems(isianCount, 'Isian Singkat', 3, (_i, no, cog, angle, refQuote) => ({
+      indicator: `Menyebutkan istilah/konsep inti ${angle}`,
+      body: isArabic
+        ? `**Soal ${no}. [Isian Singkat — ${cog} · Bobot 3]**\nأكمل الفراغ التالي: المفهوم الأساسي في موضوع "${topic}" يسمى ..................`
+        : `**Soal ${no}. [Isian Singkat — ${cog} · Bobot 3]**\n${refQuote ? `Merujuk konteks "${refQuote}", ` : ''}Unsur atau istilah kunci yang menjadi penggerak utama dalam ${angle} pada materi "${topic}" adalah ..................`,
+      key: isArabic ? 'المفهوم الأساسي' : `Unsur/Prinsip Inti ${topic}`,
+      coreConcept: `Terminologi & komponen pokok ${topic}.`,
+      stepAnalysis: `(1) Cermati petunjuk fungsi pada kalimat soal; (2) Tentukan istilah baku ${subject} yang paling tepat melengkapi pernyataan.`,
+      distractorNotes: `Skor penuh (3) jika istilah tepat & ejaan benar; skor 2 jika sinonim bermakna sama.`,
+    }));
+
+    pushItems(essayCount, 'Essay / Uraian', 10, (_i, no, cog, angle, refQuote) => ({
+      indicator: `Menguraikan dan mengevaluasi ${angle} secara argumentatif`,
+      body: isArabic
+        ? `**Soal ${no}. [Essay / Uraian — ${cog} · Bobot 10]**\nاشرح بأسلوبك أهمية موضوع "${topic}" مع ذكر مثالين من الحياة اليومية!`
+        : `**Soal ${no}. [Essay / Uraian — ${cog} · Bobot 10]**\n${refQuote ? `Cermati fenomena berikut: "${refQuote}"\n` : ''}Uraikan secara runtut mekanisme kerja ${angle} pada materi "${topic}", jelaskan faktor yang memengaruhinya, dan berikan 2 contoh penerapannya di lingkungan sekitar!`,
+      key: 'Uraian Terstruktur (Skor Maks 10)',
+      coreConcept: `Penalaran mendalam dan penerapan kontekstual "${topic}".`,
+      stepAnalysis: `(1) Definisi/konsep dasar (3 poin); (2) Alur mekanisme/faktor penentu yang logis (4 poin); (3) Dua contoh nyata yang relevan dan akurat (3 poin).`,
+      distractorNotes: `Rubrik: 9–10 = Lengkap & sangat analitis; 6–8 = Cukup tepat dengan 1–2 kekurangan detail; 1–5 = Kurang runtut/tanpa contoh.`,
+    }));
+
+    pushItems(pgkCount, 'PG Kompleks', 4, (_i, no, cog, angle) => ({
+      indicator: `Memilih pernyataan majemuk yang valid tentang ${angle}`,
+      body: `**Soal ${no}. [PG Kompleks — Pilih lebih dari 1 jawaban benar · Bobot 4]**\nBerilah tanda centang (✓) pada pernyataan yang BENAR mengenai ${angle} pada materi "${topic}":\n[ ] 1. Komponen utama saling bekerja sama menjaga keseimbangan sistem "${topic}".\n[ ] 2. Perubahan satu faktor akan memengaruhi hasil akhir pengamatan.\n[ ] 3. Proses dapat berlangsung identik walaupun seluruh unsur pendukung ditiadakan.\n[ ] 4. Penerapan konsep membantu menyelesaikan masalah kontekstual di ${stageClass}.`,
+      key: '**1, 2, dan 4**',
+      coreConcept: `Karakteristik tervalidasi dan ketergantungan antarvariabel pada ${topic}.`,
+      stepAnalysis: `(1) Verifikasi kebenaran tiap pernyataan secara terpisah; (2) Pernyataan 1, 2, dan 4 didukung prinsip ${subject}; (3) Pernyataan 3 gugur karena mengabaikan syarat wajib sistem.`,
+      distractorNotes: `Pernyataan 3 salah karena mustahil proses tetap sama jika unsur pendukung ditiadakan.`,
+    }));
+
+    pushItems(bsCount, 'Benar / Salah', 2, (i, no, cog, angle) => {
+      const isTrue = i % 2 === 0;
+      return {
+        indicator: `Menilai kebenaran proposisi mengenai ${angle}`,
+        body: `**Soal ${no}. [Benar / Salah — ${cog} · Bobot 2]**\nPernyataan: *"Dalam kajian ${angle} pada materi ${topic}, pemahaman konsep dasar dan bukti pengamatan ${isTrue ? 'memiliki keterkaitan langsung yang saling menguatkan' : 'sama sekali terpisah dan tidak saling memengaruhi'}."*\nTentukan nilai kebenarannya: **( Benar / Salah )**`,
+        key: isTrue ? '**Benar**' : '**Salah**',
+        coreConcept: `Hubungan teori konseptual dengan bukti empiris pada ${topic}.`,
+        stepAnalysis: `(1) Analisis predikat kalimat ("${isTrue ? 'saling menguatkan' : 'tidak saling memengaruhi'}"); (2) Bandingkan dengan kaidah ilmiah ${subject}.`,
+        distractorNotes: `Fokus pada kata kunci pembatas hubungan antarkonsep dalam pernyataan.`,
+      };
+    });
+
+    pushItems(matchCount, 'Menjodohkan', 6, (_i, no, cog, angle) => ({
+      indicator: `Memasangkan konsep, fungsi, dan contoh pada ${angle}`,
+      body: `**Soal ${no}. [Menjodohkan — ${cog} · Bobot 6]**\nPasangkan Premis (Kolom A) dengan Respon yang tepat (Kolom B) terkait "${topic}":\n- 1. Prinsip Dasar ${topic}  --->  ( A. Bukti penerapannya dalam aktivitas sehari-hari )\n- 2. Indikator Keberhasilan --->  ( B. Aturan/definisi inti pada materi ${subject} )\n- 3. Aplikasi Kontekstual  --->  ( C. Tolok ukur tercapainya proses ${topic} )`,
+      key: '**1–B, 2–C, 3–A**',
+      coreConcept: `Pemetaan relasi antara definisi, indikator, dan aplikasi "${topic}".`,
+      stepAnalysis: `(1) Petakan konsep abstrak ke definisi baku (1→B); (2) Hubungkan ukuran keberhasilan ke tolok ukur (2→C); (3) Padankan aplikasi dengan bukti sehari-hari (3→A).`,
+      distractorNotes: `Setiap pasangan benar bernilai 2 poin (maksimal 6 poin).`,
+    }));
+
+    pushItems(orderCount, 'Urutan', 4, (_i, no, cog, angle) => ({
+      indicator: `Mengurutkan prosedur logis ${angle}`,
+      body: `**Soal ${no}. [Urutan Langkah — ${cog} · Bobot 4]**\nUrutkan tahapan sistematis dalam menerapkan "${topic}" dari awal hingga akhir:\n(1) Evaluasi kesesuaian hasil & simpulan\n(2) Identifikasi unsur awal & tujuan pengamatan\n(3) Analisis hubungan antarkomponen ${topic}\n(4) Uji penerapan pada studi kasus ${stageClass}\nUrutan yang paling tepat adalah: ..................`,
+      key: '**(2) → (3) → (4) → (1)**',
+      coreConcept: `Alur prosedural ilmiah dan penalaran kronologis pada ${topic}.`,
+      stepAnalysis: `(1) Mulai dari tahap identifikasi awal (2); (2) Lanjutkan analisis komponen (3); (3) Uji pada kasus nyata (4); (4) Akhiri dengan evaluasi (1).`,
+      distractorNotes: `Tahap evaluasi selalu berada di akhir setelah uji/penerapan selesai.`,
+    }));
+
+    pushItems(tableCount, 'Isi Tabel', 6, (_i, no, cog, angle) => ({
+      indicator: `Melengkapi matriks analisis ${angle}`,
+      body: `**Soal ${no}. [Isi Tabel Analisis — ${cog} · Bobot 6]**\nLengkapilah kolom kosong pada tabel pengamatan "${topic}" berikut:\n| Aspek Pengamatan | Fungsi / Prinsip Utama | Contoh Konkret di Sekitar |\n| :--- | :--- | :--- |\n| Komponen Inti ${topic} | .............................. | .............................. |\n| Faktor Pengaruh | .............................. | .............................. |`,
+      key: 'Kelengkapan 4 sel tabel akurat (Skor Maks 6)',
+      coreConcept: `Klasifikasi terstruktur aspek pengamatan dan contoh nyata "${topic}".`,
+      stepAnalysis: `(1) Isi kolom fungsi dengan definisi ringkas yang akurat; (2) Isi kolom contoh dengan fenomena konkret yang teramati pada ${stageClass}.`,
+      distractorNotes: `Setiap sel terisi tepat & logis bernilai 1,5 poin.`,
+    }));
+
+    pushItems(sebabCount, 'Sebab-Akibat', 4, (_i, no, cog, angle) => ({
+      indicator: `Menganalisis hubungan kausalitas pada ${angle}`,
+      body: `**Soal ${no}. [Hubungan Sebab-Akibat — ${cog} · Bobot 4]**\nPERNYATAAN: Penguasaan mendalam terhadap ${angle} pada materi "${topic}" meningkatkan ketepatan siswa memecahkan soal HOTS.\nSEBAB: Konsep "${topic}" melatih kemampuan menghubungkan data pengamatan dengan prinsip ilmiah ${subject}.\nPilih: (A) Keduanya benar & berhubungan | (B) Keduanya benar tak berhubungan | (C) Pernyataan benar, sebab salah | (D) Pernyataan salah, sebab benar`,
+      key: '**A**',
+      coreConcept: `Kausalitas (sebab-akibat) penguasaan konsep terhadap daya nalar.`,
+      stepAnalysis: `(1) Uji Pernyataan → Benar; (2) Uji Alasan/Sebab → Benar; (3) Gabungkan dengan kata "KARENA" → hubungan kausalitas terbukti langsung (Opsi A).`,
+      distractorNotes: `Opsi B salah karena ada hubungan sebab-akibat langsung; Opsi C & D salah karena kedua klaim bernilai benar.`,
+    }));
+
+    if (items.length === 0) {
+      pushItems(totalQuestions, 'Pilihan Ganda', 2, (i, no, cog, angle) => {
+        const keyLetter = allLetters[i % allLetters.length];
+        return {
+          indicator: `Menganalisis ${angle} pada materi ${topic}`,
+          body: `**Soal ${no}. [Pilihan Ganda — ${cog} · Bobot 2]**\nAnalisis kasus kontekstual mengenai "${topic}" (${angle}) pada ${subject}. Manakah penyelesaian yang paling tepat?\n${allLetters
+            .map((l) =>
+              l === keyLetter
+                ? `${l}. Penyelesaian logis yang sesuai prinsip utama "${topic}" dan bukti pengamatan.`
+                : `${l}. Alternatif jawaban pembanding yang belum memenuhi seluruh kaidah ${topic}.`
+            )
+            .join('\n')}`,
+          key: `**${keyLetter}**`,
+          coreConcept: `Penerapan prinsip "${topic}" sesuai indikator #${no}.`,
+          stepAnalysis: `(1) Baca konteks kasus; (2) Eliminasi opsi yang menyimpang dari hukum ${subject}; (3) Pilih opsi ${keyLetter}.`,
+          distractorNotes: `Opsi selain ${keyLetter} tidak memenuhi ketepatan konsep.`,
+        };
+      });
+    }
+
+    const totalMaxScore = items.reduce((acc, it) => acc + it.scoreWeight, 0);
+
+    // Split questions across A4 sheets when items.length > 8
+    const sheetChunks: GenItem[][] = [];
+    if (items.length <= 8) {
+      sheetChunks.push(items);
+    } else {
+      sheetChunks.push(items.slice(0, 6));
+      for (let i = 6; i < items.length; i += 8) {
+        sheetChunks.push(items.slice(i, i + 8));
+      }
+    }
+
+    const kisiRows = items
+      .map(
+        (it) =>
+          `| ${it.no} | ${it.indicator} | ${topic} | ${it.typeLabel} | ${it.cog} | ${it.visualLabel || 'Non-Visual'} |`
+      )
+      .join('\n');
+
+    const paginatedQuestionsText =
+      sheetChunks.length > 1
+        ? sheetChunks
+            .map((chunk, sIdx) => {
+              const sNum = sIdx + 1;
+              const startNo = chunk[0].no;
+              const endNo = chunk[chunk.length - 1].no;
+              const chunkBody = chunk.map((it) => it.body).join('\n\n');
+              const banner =
+                sNum === 1
+                  ? `### 📄 LEMBAR 1 DARI ${sheetChunks.length} (Kop Sekolah, Identitas Siswa & Soal No. ${startNo}–${endNo})`
+                  : `---\n\n### 📄 LEMBAR ${sNum} DARI ${sheetChunks.length} — Lanjutan (Soal No. ${startNo}–${endNo})\n> **Header Lanjutan**: ${school} · ${subject} (${stageClass}) · Nama Siswa: __________________ · Nilai: ____`;
+              return `${banner}\n\n${chunkBody}`;
+            })
+            .join('\n\n')
+        : items.map((it) => it.body).join('\n\n');
+
+    const quickKeyRows = items
+      .map((it) => `| ${it.no} | ${it.typeLabel} | ${it.key} | ${it.scoreWeight} |`)
+      .join('\n');
+
+    const detailedExplanations = items
+      .map(
+        (it) =>
+          `- **Nomor ${it.no} (${it.typeLabel} · ${it.cog} · Bobot ${it.scoreWeight} Poin)** — **Kunci: ${it.key}**\n  - *Konsep Inti*: ${it.coreConcept}\n  - *Langkah Analisis*: ${it.stepAnalysis}\n  - *Catatan Pengecoh / Rubrik*: ${it.distractorNotes}`
+      )
+      .join('\n');
+
+    const visualItems = items.filter((it) => it.visualLabel);
+    const sheetPromptBlocks = sheetChunks
+      .map((chunk, idx) => {
+        const sNo = idx + 1;
+        const range = `Soal No. ${chunk[0].no}–${chunk[chunk.length - 1].no}`;
+        return `- **Prompt Lembar Jadi A4 #${sNo}/${sheetChunks.length} (${range})**: \`A4 educational worksheet page ${sNo} of ${sheetChunks.length}, layout: ${layoutModeText}, school header "${school}" + blue student identity card on top right, crisp 2-column orange pill badges, ${range} about "${topic}" (${subject}), embedded illustrations in style ${designStyle} (${visualDirective}), cheerful "Selamat Mengerjakan!" footer on final sheet.\``;
+      })
+      .join('\n');
+
+    const promptGambarSection = `\n\n---\n\n## E. Prompt Hasil Jadi Lembar Soal Bergambar A4 & Prompt Stimulus Visual\n### 1. Prompt Hasil Jadi Lembar Soal A4 (${sheetChunks.length} Lembar — Gaya: ${designStyle})\n${sheetPromptBlocks}${
+      visualItems.length > 0
+        ? `\n\n### 2. Prompt Gambar Stimulus Per Butir (${visualItems.length} Gambar)\n${visualItems
+            .map(
+              (it) =>
+                `- **Soal ${it.no} (${it.visualLabel})**: \`Educational stimulus visual about "${topic}" for ${subject} (${stageClass}), style: ${designStyle} (${visualDirective}), Indonesian textbook labels, crisp 4:3 A4 print contrast.\``
+            )
+            .join('\n')}`
+        : ''
+    }`;
+
+    return `# 📝 DOKUMEN WORDBOOK A4 — ${jenisAsesmen.toUpperCase()}\n\n## A. Identitas Naskah, Mode Tata Letak & Tujuan Pembelajaran\n- **Sekolah / Madrasah**: ${school}\n- **Penyusun**: ${teacher}\n- **Kurikulum**: ${curriculum}\n- **Jenjang / Kelas**: ${stageClass}\n- **Mata Pelajaran**: ${subject}\n- **Topik / Materi Pokok**: ${topic}\n- **Mode Tata Letak**: ${layoutModeText}\n- **Pembagian Halaman Cetak**: ${sheetChunks.length} Lembar A4 (${items.length} Butir Soal · ${visualItems.length} Berstimulus Gambar)\n- **Bahasa Pengantar**: ${language}\n- **Gaya Desain Gambar**: ${designStyle}\n- **Tujuan Pembelajaran**: ${tpText}\n\n---\n\n## B. Kisi-Kisi Penyusunan Soal\n| No | Tujuan Pembelajaran / Indikator Soal | Materi Pokok | Bentuk Soal | Level | Stimulus Visual |\n| :-: | :--- | :--- | :--- | :-: | :--- |\n${kisiRows}\n\n---\n\n## C. Naskah Soal Workbook A4 Siap Cetak (${sheetChunks.length} Lembar)\n\n${paginatedQuestionsText}\n\n---\n\n## D. Kunci Jawaban & Pembahasan Detail Menyeluruh\n### 1. Tabel Rekap Kunci Jawaban Cepat & Bobot Skor\n| No | Bentuk Soal | Kunci Jawaban | Bobot Skor |\n| :-: | :--- | :---: | :-: |\n${quickKeyRows}\n\n### 2. Pembahasan Langkah Demi Langkah Per Nomor\n${detailedExplanations}\n\n### 📊 Pedoman Penskoran, Rumus Nilai & KKTP\n- **Total Skor Maksimal**: ${totalMaxScore} Poin\n- **Rumus Nilai Akhir** = \`(Skor Perolehan / ${totalMaxScore}) × 100\`\n- **Kriteria Ketuntasan (KKTP)**: ≥ 86 (Mahir / Pengayaan) · 75–85 (Tuntas / Cakap) · < 75 (Remedial Terbimbing)${promptGambarSection}`;
+  }
 
   // Quiz & Evaluation rich fallback matching exact database preset, question count & answer key
   if (
@@ -288,6 +662,59 @@ app.post('/api/gemini/stream', async (req, res) => {
     }
     const fallbackText = generateEducationalFallback(req.body?.prompt || '', req.body?.systemInstruction);
     await streamFallbackResponse(res, fallbackText);
+  }
+});
+
+// API Endpoint 3: Save shared exam prompt + kisi-kisi + kunci jawaban for teacher collaboration
+app.post('/api/exam-shares', (req, res) => {
+  try {
+    const body = req.body || {};
+    if (!body.configSnapshot || !body.fullPrompt) {
+      return res.status(400).json({ error: 'Data konfigurasi dan prompt wajib disertakan.' });
+    }
+
+    const id = crypto.randomBytes(5).toString('hex');
+    const record: SharedExamRecord = {
+      id,
+      createdAt: Date.now(),
+      title: String(body.title || body.configSnapshot.topic || 'Paket Asesmen Guru').slice(0, 180),
+      sharedBy: String(body.sharedBy || body.configSnapshot.teacherName || 'Guru Kolaborator').slice(0, 120),
+      schoolName: String(body.schoolName || body.configSnapshot.schoolName || '').slice(0, 140),
+      subject: String(body.configSnapshot.subject || '').slice(0, 120),
+      gradeLabel: String(body.configSnapshot.gradeLabel || '').slice(0, 80),
+      assessmentType: String(body.configSnapshot.assessmentType || '').slice(0, 140),
+      configSnapshot: body.configSnapshot,
+      fullPrompt: String(body.fullPrompt).slice(0, 30000),
+      generatedOutput: String(body.generatedOutput || '').slice(0, 80000),
+    };
+
+    const map = loadExamSharesMap();
+    map[id] = record;
+    saveExamSharesMap(map);
+
+    return res.json({ id, createdAt: record.createdAt });
+  } catch (err) {
+    console.error('Error creating exam share:', err);
+    return res.status(500).json({ error: 'Gagal menyimpan tautan kolaborasi soal.' });
+  }
+});
+
+// API Endpoint 4: Fetch shared exam package by unique ID
+app.get('/api/exam-shares/:id', (req, res) => {
+  try {
+    const id = String(req.params.id || '').replace(/[^a-zA-Z0-9_-]/g, '');
+    if (!id) {
+      return res.status(400).json({ error: 'ID tautan tidak valid.' });
+    }
+    const map = loadExamSharesMap();
+    const record = map[id];
+    if (!record) {
+      return res.status(404).json({ error: 'Tautan kolaborasi soal tidak ditemukan atau sudah kedaluwarsa.' });
+    }
+    return res.json(record);
+  } catch (err) {
+    console.error('Error loading exam share:', err);
+    return res.status(500).json({ error: 'Gagal memuat tautan kolaborasi soal.' });
   }
 });
 
