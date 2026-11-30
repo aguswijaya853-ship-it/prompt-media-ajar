@@ -2,9 +2,10 @@ import express from 'express';
 import dotenv from 'dotenv';
 import path from 'path';
 import fs from 'fs';
+import zlib from 'zlib';
 import crypto from 'crypto';
 import { fileURLToPath } from 'url';
-import { GoogleGenAI } from '@google/genai';
+import { GoogleGenAI, Type, createPartFromUri } from '@google/genai';
 
 dotenv.config();
 
@@ -14,7 +15,9 @@ const __dirname = path.dirname(__filename);
 const app = express();
 const port = parseInt(process.env.PORT || '3000', 10);
 
-app.use(express.json({ limit: '4mb' }));
+const MAX_PDF_UPLOAD_BYTES = 50 * 1024 * 1024; // 50 MB
+
+app.use(express.json({ limit: '10mb' }));
 
 // Persistent share storage for Exam Collaboration links
 const EXAM_SHARES_FILE = '/tmp/exam-shares-store.json';
@@ -814,6 +817,530 @@ app.get('/api/exam-shares/:id', (req, res) => {
   } catch (err) {
     console.error('Error loading exam share:', err);
     return res.status(500).json({ error: 'Gagal memuat tautan kolaborasi soal.' });
+  }
+});
+
+// Helper: Fast server-side PDF text & chapter extraction (supports compressed FlateDecode streams up to 50MB)
+function decodePdfLiteralString(raw: string): string {
+  return raw
+    .replace(/\\n/g, '\n')
+    .replace(/\\r/g, ' ')
+    .replace(/\\t/g, ' ')
+    .replace(/\\\(/g, '(')
+    .replace(/\\\)/g, ')')
+    .replace(/\\\\/g, '\\')
+    .replace(/\\([0-7]{1,3})/g, (_, oct) => String.fromCharCode(parseInt(oct, 8)));
+}
+
+function extractTextTokensFromPdfChunk(chunkText: string, outParts: string[], maxChars: number) {
+  let currentLen = outParts.reduce((s, p) => s + p.length, 0);
+  if (currentLen >= maxChars) return;
+
+  // Extract parenthesized PDF text strings inside Tj / TJ / ' blocks or general text operators
+  const litRegex = /\(([^()\\]*(?:\\.[^()\\]*)*)\)\s*(?:Tj|'|")?/g;
+  let m: RegExpExecArray | null;
+  while ((m = litRegex.exec(chunkText)) !== null) {
+    const decoded = decodePdfLiteralString(m[1]).replace(/\s+/g, ' ').trim();
+    if (decoded.length >= 2 && /[a-zA-Z0-9\u0600-\u06FF]/.test(decoded)) {
+      const printableRatio =
+        (decoded.match(/[a-zA-Z0-9\u0600-\u06FF.,;:?!()\-\s/%+='"]/g)?.length || 0) /
+        Math.max(decoded.length, 1);
+      if (printableRatio > 0.72) {
+        outParts.push(decoded);
+        currentLen += decoded.length + 1;
+        if (currentLen >= maxChars) return;
+      }
+    }
+  }
+}
+
+function extractPdfTextAndChaptersServer(buffer: Buffer): {
+  extractedText: string;
+  rawChapters: { chapterNumber: string; title: string; summary: string; keyPoints: string[] }[];
+} {
+  const maxChars = 110_000;
+  const parts: string[] = [];
+
+  // Scan FlateDecode streams inside PDF buffer cleanly without loading giant decoded blobs all at once
+  const streamToken = Buffer.from('stream');
+  const endStreamToken = Buffer.from('endstream');
+  let cursor = 0;
+  let streamsProcessed = 0;
+
+  while (cursor < buffer.length && streamsProcessed < 2200) {
+    const sIdx = buffer.indexOf(streamToken, cursor);
+    if (sIdx === -1) break;
+
+    let dataStart = sIdx + streamToken.length;
+    if (buffer[dataStart] === 0x0d && buffer[dataStart + 1] === 0x0a) dataStart += 2;
+    else if (buffer[dataStart] === 0x0a || buffer[dataStart] === 0x0d) dataStart += 1;
+
+    const eIdx = buffer.indexOf(endStreamToken, dataStart);
+    if (eIdx === -1) break;
+
+    const headerSlice = buffer.subarray(Math.max(0, sIdx - 180), sIdx).toString('latin1');
+    const streamSlice = buffer.subarray(dataStart, eIdx);
+    cursor = eIdx + endStreamToken.length;
+    streamsProcessed++;
+
+    if (streamSlice.length > 0 && streamSlice.length < 4 * 1024 * 1024) {
+      let contentStr = '';
+      if (/\/FlateDecode/i.test(headerSlice)) {
+        try {
+          const inflated = zlib.inflateSync(streamSlice);
+          contentStr = inflated.toString('latin1');
+        } catch {
+          try {
+            const inflatedRaw = zlib.inflateRawSync(streamSlice);
+            contentStr = inflatedRaw.toString('latin1');
+          } catch {
+            contentStr = '';
+          }
+        }
+      } else if (/BT[\s\r\n]/.test(streamSlice.subarray(0, 600).toString('latin1'))) {
+        contentStr = streamSlice.toString('latin1');
+      }
+
+      if (contentStr && /Tj|TJ/.test(contentStr)) {
+        extractTextTokensFromPdfChunk(contentStr, parts, maxChars);
+      }
+    }
+
+    if (parts.reduce((s, p) => s + p.length, 0) >= maxChars) break;
+  }
+
+  // Fallback raw literal scan for uncompressed PDFs
+  if (parts.join(' ').trim().length < 250) {
+    const sampleBuf = buffer.subarray(0, Math.min(buffer.length, 6 * 1024 * 1024)).toString('latin1');
+    extractTextTokensFromPdfChunk(sampleBuf, parts, maxChars);
+  }
+
+  const joined = parts
+    .join(' ')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+
+  // Detect chapters (BAB, PERTEMUAN, UNIT, TEMA, MODUL, CHAPTER)
+  const chapterRegex =
+    /(?:\b(?:BAB|Bab|PERTEMUAN|Pertemuan|UNIT|Unit|TEMA|Tema|MODUL|Modul|CHAPTER|Chapter)\s+(?:[IVXLCDM]+|\d+)(?:\s*[:.\-–]\s*[^.?!\n]{3,90})?)/g;
+  const matches = [...joined.matchAll(chapterRegex)];
+  const rawChapters: { chapterNumber: string; title: string; summary: string; keyPoints: string[] }[] = [];
+
+  if (matches.length > 0) {
+    const seenTitles = new Set<string>();
+    for (let i = 0; i < Math.min(matches.length, 15); i++) {
+      const m = matches[i];
+      const start = m.index || 0;
+      const end = i + 1 < matches.length ? (matches[i + 1].index || joined.length) : Math.min(joined.length, start + 1200);
+      const rawHeading = m[0].replace(/\s+/g, ' ').trim();
+      const normKey = rawHeading.toLowerCase().slice(0, 32);
+      if (seenTitles.has(normKey)) continue;
+      seenTitles.add(normKey);
+
+      const snippet = joined.slice(start, Math.min(end, start + 900)).trim();
+      const sentences = snippet
+        .split(/(?<=[.!?])\s+/)
+        .map((s) => s.trim())
+        .filter((s) => s.length > 20);
+
+      rawChapters.push({
+        chapterNumber: `Bab ${rawChapters.length + 1}`,
+        title: rawHeading,
+        summary: sentences.slice(0, 3).join(' ') || snippet.slice(0, 320),
+        keyPoints: sentences.slice(0, 4).map((s) => s.slice(0, 180)),
+      });
+    }
+  }
+
+  if (rawChapters.length === 0 && joined.length > 80) {
+    const sentences = joined
+      .split(/(?<=[.!?])\s+/)
+      .map((s) => s.trim())
+      .filter((s) => s.length > 25);
+    rawChapters.push({
+      chapterNumber: 'Bab 1',
+      title: 'Materi Utama Dokumen PDF',
+      summary: sentences.slice(0, 4).join(' ') || joined.slice(0, 420),
+      keyPoints: sentences.slice(0, 5).map((s) => s.slice(0, 180)),
+    });
+  }
+
+  return {
+    extractedText: joined.slice(0, 60_000),
+    rawChapters,
+  };
+}
+
+const PDF_ANALYSIS_SCHEMA = {
+  type: Type.OBJECT,
+  properties: {
+    documentTitle: { type: Type.STRING },
+    detectedTopic: { type: Type.STRING },
+    learningObjective: { type: Type.STRING },
+    summaryMarkdown: { type: Type.STRING },
+    chapters: {
+      type: Type.ARRAY,
+      items: {
+        type: Type.OBJECT,
+        properties: {
+          chapterNumber: { type: Type.STRING },
+          title: { type: Type.STRING },
+          summary: { type: Type.STRING },
+          keyPoints: {
+            type: Type.ARRAY,
+            items: { type: Type.STRING },
+          },
+        },
+        required: ['chapterNumber', 'title', 'summary', 'keyPoints'],
+      },
+    },
+    questions: {
+      type: Type.ARRAY,
+      items: {
+        type: Type.OBJECT,
+        properties: {
+          chapterTitle: { type: Type.STRING },
+          typeLabel: { type: Type.STRING },
+          level: { type: Type.STRING },
+          difficultyLabel: { type: Type.STRING },
+          indicator: { type: Type.STRING },
+          stem: { type: Type.STRING },
+          options: {
+            type: Type.ARRAY,
+            items: { type: Type.STRING },
+          },
+          answerKey: { type: Type.STRING },
+          coreConcept: { type: Type.STRING },
+          stepAnalysis: {
+            type: Type.ARRAY,
+            items: { type: Type.STRING },
+          },
+          distractorNotes: { type: Type.STRING },
+        },
+        required: [
+          'chapterTitle',
+          'typeLabel',
+          'level',
+          'difficultyLabel',
+          'indicator',
+          'stem',
+          'answerKey',
+          'coreConcept',
+          'stepAnalysis',
+          'distractorNotes',
+        ],
+      },
+    },
+  },
+  required: [
+    'documentTitle',
+    'detectedTopic',
+    'learningObjective',
+    'summaryMarkdown',
+    'chapters',
+    'questions',
+  ],
+};
+
+function buildPdfAnalysisInstruction(params: {
+  fileName: string;
+  subject: string;
+  gradeLabel: string;
+  topic: string;
+  selectedChapter: string;
+  pgOptionsCount: number;
+  questionCount: number;
+  language: string;
+}) {
+  const letters =
+    params.pgOptionsCount === 3
+      ? 'A, B, C'
+      : params.pgOptionsCount === 4
+      ? 'A, B, C, D'
+      : 'A, B, C, D, E';
+  const targetCount = Math.min(Math.max(params.questionCount || 10, 5), 25);
+
+  return `Anda adalah pakar kurikulum dan penyusun asesmen profesional Indonesia.
+Tugas Anda menganalisis dokumen PDF "${params.fileName}" untuk mata pelajaran "${params.subject}" (${params.gradeLabel}) dengan fokus materi tertulis: "${params.topic || 'Sesuai isi dokumen PDF'}".
+${
+  params.selectedChapter && params.selectedChapter !== 'ALL'
+    ? `FOKUS BAB TERPILIH: Utamakan pembuatan pertanyaan secara mendalam dan akurat dari bab "${params.selectedChapter}".`
+    : 'Petakan bab/subbab utama yang terdapat di dalam dokumen PDF.'
+}
+
+KETENTUAN OUTPUT JSON:
+1. "documentTitle": Judul dokumen/buku ajar yang terbaca.
+2. "detectedTopic": Topik utama yang paling relevan dengan isi dokumen dan materi "${params.topic}".
+3. "learningObjective": 1 kalimat Tujuan Pembelajaran terukur sesuai dokumen.
+4. "summaryMarkdown": Ringkasan lengkap namun mudah dipahami guru & siswa (gunakan poin-poin inti dan penjelasan terstruktur dalam Bahasa ${params.language || 'Indonesia'}).
+5. "chapters": Daftar bab/materi inti dalam PDF (maksimal 10 bab), tiap bab memuat "chapterNumber", "title", "summary" (2-4 kalimat jelas), dan "keyPoints" (3-5 poin penting).
+6. "questions": Buat TEPAT ${targetCount} butir soal yang AKURAT berdasarkan fakta, konsep, definisi, contoh, atau data di dalam isi PDF dan sesuai bab yang dipelajari!
+   - "typeLabel" gunakan terutama "Pilihan Ganda" (sertakan "Isian Singkat", "Essay / Uraian", atau "Benar / Salah" bila sesuai komposisi).
+   - Untuk Pilihan Ganda, isi "options" sebanyak ${params.pgOptionsCount} opsi (${letters}), diawali huruf "A. ...", "B. ...", dst., dan "answerKey" berisi huruf kunci ("A", "B", dst.) yang tersebar merata (tidak hanya A).
+   - "level" gunakan "C1"-"C6", "difficultyLabel" gunakan "Mudah" | "Sedang" | "Sulit".
+   - "chapterTitle" harus merujuk ke salah satu judul bab di "chapters".
+   - Pastikan stem soal jelas, kontekstual, langsung menguji isi bab PDF, dan "stepAnalysis" berisi 2-3 langkah pembahasan faktual dari dokumen.`;
+}
+
+async function runGeminiPdfJson(
+  ai: GoogleGenAI,
+  parts: any[]
+): Promise<{ ok: true; data: any } | { ok: false; error: string }> {
+  let lastError = 'Gagal menganalisis dokumen PDF dengan AI.';
+  for (const model of CANDIDATE_MODELS) {
+    try {
+      const response = await withTimeout(
+        ai.models.generateContent({
+          model,
+          contents: parts.length === 1 ? parts[0] : { parts },
+          config: {
+            responseMimeType: 'application/json',
+            responseSchema: PDF_ANALYSIS_SCHEMA,
+          },
+        }),
+        45_000,
+        model
+      );
+      const rawText = (response.text || '').trim();
+      if (rawText) {
+        const cleanJson = rawText
+          .replace(/^```json/i, '')
+          .replace(/^```/, '')
+          .replace(/```$/, '')
+          .trim();
+        const parsed = JSON.parse(cleanJson);
+        return { ok: true, data: parsed };
+      }
+    } catch (err: any) {
+      lastError = err?.message || String(err);
+      console.warn(`[PDF Analyze] Model ${model} error:`, lastError);
+    }
+  }
+  return { ok: false, error: lastError };
+}
+
+// API Endpoint 5: Analyze uploaded PDF (max 50 MB) -> extract text, chapters, auto-summary & chapter-accurate questions
+app.post(
+  '/api/exam/analyze-pdf',
+  express.raw({ type: ['application/pdf', 'application/octet-stream'], limit: '55mb' }),
+  async (req, res) => {
+    let tempPdfPath = '';
+    let uploadedGeminiFileName = '';
+    const ai = getGenAIClient();
+
+    try {
+      const pdfBuffer = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
+      if (!pdfBuffer.length) {
+        return res.status(400).json({ error: 'File PDF kosong atau gagal diterima server.' });
+      }
+      if (pdfBuffer.length > MAX_PDF_UPLOAD_BYTES) {
+        return res.status(413).json({
+          error: `Ukuran PDF (${(pdfBuffer.length / (1024 * 1024)).toFixed(1)} MB) melebihi batas maksimal 50 MB per file.`,
+        });
+      }
+
+      const fileName = String(req.query.fileName || req.headers['x-file-name'] || 'dokumen.pdf').slice(0, 200);
+      const subject = String(req.query.subject || 'Mata Pelajaran').slice(0, 120);
+      const gradeLabel = String(req.query.gradeLabel || 'Umum').slice(0, 80);
+      const topic = String(req.query.topic || '').slice(0, 240);
+      const selectedChapter = String(req.query.selectedChapter || 'ALL').slice(0, 180);
+      const pgOptionsCount = Math.min(5, Math.max(3, parseInt(String(req.query.pgOptionsCount || '4'), 10) || 4));
+      const questionCount = Math.min(25, Math.max(5, parseInt(String(req.query.questionCount || '10'), 10) || 10));
+      const language = String(req.query.language || 'Indonesia').slice(0, 60);
+
+      const { extractedText, rawChapters } = extractPdfTextAndChaptersServer(pdfBuffer);
+      const instructionText = buildPdfAnalysisInstruction({
+        fileName,
+        subject,
+        gradeLabel,
+        topic,
+        selectedChapter,
+        pgOptionsCount,
+        questionCount,
+        language,
+      });
+
+      if (!ai) {
+        return res.json({
+          fileName,
+          fileSizeBytes: pdfBuffer.length,
+          extractedText,
+          chapters: rawChapters,
+          questions: [],
+          summaryMarkdown: '',
+          aiAvailable: false,
+          aiError:
+            'GEMINI_API_KEY belum dikonfigurasi di server. Teks dan daftar bab PDF tetap berhasil diekstrak secara lokal.',
+        });
+      }
+
+      let geminiResult: { ok: true; data: any } | { ok: false; error: string };
+
+      if (pdfBuffer.length <= 15 * 1024 * 1024) {
+        geminiResult = await runGeminiPdfJson(ai, [
+          {
+            inlineData: {
+              mimeType: 'application/pdf',
+              data: pdfBuffer.toString('base64'),
+            },
+          },
+          { text: instructionText },
+        ]);
+      } else {
+        // Large PDF (15 MB - 50 MB): upload via Files API if supported, fallback to extracted chapter text
+        try {
+          tempPdfPath = `/tmp/exam-pdf-${crypto.randomUUID()}.pdf`;
+          fs.writeFileSync(tempPdfPath, pdfBuffer);
+          const uploaded = await withTimeout(
+            ai.files.upload({
+              file: tempPdfPath,
+              config: { mimeType: 'application/pdf', displayName: fileName },
+            }),
+            30_000,
+            'files.upload'
+          );
+          uploadedGeminiFileName = uploaded?.name || '';
+          let activeFile = uploaded;
+          let waitTries = 0;
+          while (activeFile?.state === 'PROCESSING' && waitTries < 10) {
+            await new Promise((r) => setTimeout(r, 1500));
+            if (activeFile.name) {
+              activeFile = await ai.files.get({ name: activeFile.name });
+            }
+            waitTries++;
+          }
+
+          if (activeFile?.uri) {
+            geminiResult = await runGeminiPdfJson(ai, [
+              createPartFromUri(activeFile.uri, activeFile.mimeType || 'application/pdf'),
+              { text: instructionText },
+            ]);
+          } else {
+            throw new Error('File PDF besar belum aktif diproses.');
+          }
+        } catch (largePdfErr: any) {
+          console.warn('[PDF Analyze >15MB] Falling back to extracted text analysis:', largePdfErr?.message);
+          if (extractedText.length > 100) {
+            geminiResult = await runGeminiPdfJson(ai, [
+              {
+                text: `${instructionText}\n\n[KUTIPAN TEKS DOKUMEN PDF (${fileName})]\n${extractedText.slice(0, 50_000)}`,
+              },
+            ]);
+          } else {
+            geminiResult = {
+              ok: false,
+              error: largePdfErr?.message || 'Gagal mengunggah PDF berukuran besar ke AI.',
+            };
+          }
+        }
+      }
+
+      if (!geminiResult.ok) {
+        return res.json({
+          fileName,
+          fileSizeBytes: pdfBuffer.length,
+          extractedText,
+          chapters: rawChapters,
+          questions: [],
+          summaryMarkdown: '',
+          aiAvailable: false,
+          aiError: `Analisis AI PDF belum berhasil (${geminiResult.error}). Teks & bab PDF tetap dimuat.`,
+        });
+      }
+
+      const d = geminiResult.data;
+      return res.json({
+        fileName,
+        fileSizeBytes: pdfBuffer.length,
+        extractedText,
+        documentTitle: d.documentTitle || fileName.replace(/\.pdf$/i, ''),
+        detectedTopic: d.detectedTopic || topic || fileName.replace(/\.pdf$/i, ''),
+        learningObjective: d.learningObjective || '',
+        summaryMarkdown: d.summaryMarkdown || '',
+        chapters: Array.isArray(d.chapters) && d.chapters.length > 0 ? d.chapters : rawChapters,
+        questions: Array.isArray(d.questions) ? d.questions : [],
+        aiAvailable: true,
+      });
+    } catch (err: any) {
+      console.error('Error in /api/exam/analyze-pdf:', err);
+      return res.status(500).json({
+        error: err?.message || 'Terjadi kesalahan saat menganalisis file PDF.',
+      });
+    } finally {
+      if (tempPdfPath && fs.existsSync(tempPdfPath)) {
+        try {
+          fs.unlinkSync(tempPdfPath);
+        } catch {}
+      }
+      if (ai && uploadedGeminiFileName) {
+        try {
+          await ai.files.delete({ name: uploadedGeminiFileName });
+        } catch {}
+      }
+    }
+  }
+);
+
+// API Endpoint 6: Regenerate PDF chapter-focused summary & questions from extracted PDF context without re-uploading 50MB
+app.post('/api/exam/pdf-chapter-questions', async (req, res) => {
+  try {
+    const {
+      fileName = 'dokumen.pdf',
+      extractedText = '',
+      chapters = [],
+      selectedChapter = 'ALL',
+      subject = 'Mata Pelajaran',
+      gradeLabel = 'Umum',
+      topic = '',
+      pgOptionsCount = 4,
+      questionCount = 10,
+      language = 'Indonesia',
+    } = req.body || {};
+
+    const ai = getGenAIClient();
+    if (!ai) {
+      return res.status(503).json({
+        error: 'GEMINI_API_KEY belum tersedia di server untuk menyusun ulang soal dari PDF.',
+      });
+    }
+
+    const chapterContext = Array.isArray(chapters)
+      ? chapters
+          .filter((ch: any) => selectedChapter === 'ALL' || ch.title === selectedChapter)
+          .map(
+            (ch: any) =>
+              `- ${ch.chapterNumber || ''} ${ch.title}: ${ch.summary || ''} | Poin: ${(ch.keyPoints || []).join('; ')}`
+          )
+          .join('\n')
+      : '';
+
+    const instructionText = buildPdfAnalysisInstruction({
+      fileName: String(fileName),
+      subject: String(subject),
+      gradeLabel: String(gradeLabel),
+      topic: String(topic),
+      selectedChapter: String(selectedChapter),
+      pgOptionsCount: Number(pgOptionsCount) || 4,
+      questionCount: Number(questionCount) || 10,
+      language: String(language),
+    });
+
+    const contextBlock = `${instructionText}\n\n[PETA BAB DOKUMEN PDF]\n${chapterContext}\n\n[ISI TEKS PDF]\n${String(
+      extractedText
+    ).slice(0, 48_000)}`;
+
+    const geminiResult = await runGeminiPdfJson(ai, [{ text: contextBlock }]);
+    if (!geminiResult.ok) {
+      return res.status(502).json({ error: geminiResult.error });
+    }
+
+    return res.json({
+      ...geminiResult.data,
+      aiAvailable: true,
+    });
+  } catch (err: any) {
+    console.error('Error in /api/exam/pdf-chapter-questions:', err);
+    return res.status(500).json({ error: err?.message || 'Gagal menyusun ulang soal dari bab PDF.' });
   }
 });
 

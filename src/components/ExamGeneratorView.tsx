@@ -112,7 +112,24 @@ import {
   FileCode2,
   ImagePlus,
   Shuffle,
+  Gamepad2,
+  PieChart,
+  Send,
+  CreditCard,
+  Settings,
+  AlertCircle,
 } from 'lucide-react';
+import {
+  ExamQuizTab,
+  ExamAnalysisTab,
+  ExamKartuSoalTab,
+  ExamLjkTab,
+  ExamCbtModal,
+  PdfAnalysisState,
+  ExamQuestionPreviewItem,
+} from './ExamExtraTabs';
+
+const MAX_PDF_SIZE_BYTES = 50 * 1024 * 1024; // 50 MB
 
 interface CustomExamQuestion {
   id: string;
@@ -124,6 +141,7 @@ interface CustomExamQuestion {
   answerKey: string;
   scoreWeight: number;
   explanation: string;
+  chapterTitle?: string;
 }
 
 interface ExamGeneratorViewProps {
@@ -330,8 +348,17 @@ export const ExamGeneratorView: React.FC<ExamGeneratorViewProps> = ({
   const [isGenerating, setIsGenerating] = useState<boolean>(false);
   const [generatedOutput, setGeneratedOutput] = useState<string>('');
   const [outputTab, setOutputTab] = useState<
-    'result' | 'naskah' | 'kisi' | 'kunci' | 'prompt-gambar' | 'prompt'
-  >('result');
+    | 'result'
+    | 'naskah'
+    | 'kisi'
+    | 'kunci'
+    | 'kuis'
+    | 'analisis'
+    | 'prompt-gambar'
+    | 'prompt'
+    | 'kartu'
+    | 'ljk'
+  >('naskah');
   const [copiedPrompt, setCopiedPrompt] = useState<boolean>(false);
   const [copiedResult, setCopiedResult] = useState<boolean>(false);
   const [copiedWordFormat, setCopiedWordFormat] = useState<boolean>(false);
@@ -345,6 +372,17 @@ export const ExamGeneratorView: React.FC<ExamGeneratorViewProps> = ({
     visible: boolean;
     mode: 'active' | 'bundle';
   }>({ visible: false, mode: 'active' });
+
+  // PDF 50MB analysis, chapter summary & auto-generated question states
+  const [pdfAnalysis, setPdfAnalysis] = useState<PdfAnalysisState | null>(null);
+  const [isAnalyzingPdf, setIsAnalyzingPdf] = useState<boolean>(false);
+  const [isRegeneratingPdfQuestions, setIsRegeneratingPdfQuestions] = useState<boolean>(false);
+  const [pdfUploadError, setPdfUploadError] = useState<string>('');
+
+  // Output toolbar menus & CBT modal
+  const [showSettingsMenu, setShowSettingsMenu] = useState<boolean>(false);
+  const [showExportCbtMenu, setShowExportCbtMenu] = useState<boolean>(false);
+  const [showCbtModal, setShowCbtModal] = useState<boolean>(false);
 
   // Automatic sequential numbering, shuffle, & manual custom question composer
   const [shuffleSeed, setShuffleSeed] = useState<number>(0);
@@ -366,6 +404,8 @@ export const ExamGeneratorView: React.FC<ExamGeneratorViewProps> = ({
   const printSheetRef = useRef<HTMLDivElement>(null);
   const kisiSheetRef = useRef<HTMLDivElement>(null);
   const kunciSheetRef = useRef<HTMLDivElement>(null);
+  const kartuSheetRef = useRef<HTMLDivElement>(null);
+  const ljkSheetRef = useRef<HTMLDivElement>(null);
   const resultDocRef = useRef<HTMLDivElement>(null);
   const bundlePrintRef = useRef<HTMLDivElement>(null);
   const questionImageInputRef = useRef<HTMLInputElement>(null);
@@ -374,6 +414,7 @@ export const ExamGeneratorView: React.FC<ExamGeneratorViewProps> = ({
   const logoLeftInputRef = useRef<HTMLInputElement>(null);
   const logoRightInputRef = useRef<HTMLInputElement>(null);
   const collabImportInputRef = useRef<HTMLInputElement>(null);
+  const examBankImportInputRef = useRef<HTMLInputElement>(null);
 
   const flashNotice = (msg: string) => {
     setNotice(msg);
@@ -891,24 +932,165 @@ Format jawaban WAJIB HANYA berupa JSON string array tanpa markdown.`;
   const handlePdfUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    setPdfUploadError('');
+
+    if (file.size > MAX_PDF_SIZE_BYTES) {
+      const sizeMb = (file.size / (1024 * 1024)).toFixed(1);
+      const errMsg = `Ukuran PDF "${file.name}" (${sizeMb} MB) melebihi batas maksimal 50 MB per file.`;
+      setPdfUploadError(errMsg);
+      flashNotice(errMsg);
+      e.target.value = '';
+      return;
+    }
+
+    setIsAnalyzingPdf(true);
+    setConfig((prev) => ({
+      ...prev,
+      referenceMode: 'pdf',
+      referenceFileName: file.name,
+    }));
+
     try {
-      const buffer = await file.arrayBuffer();
-      const extracted = extractReadableTextFromPdfBuffer(buffer);
+      const query = new URLSearchParams({
+        fileName: file.name,
+        subject: config.subject,
+        gradeLabel: config.gradeLabel,
+        topic: config.topic || '',
+        selectedChapter: 'ALL',
+        pgOptionsCount: String(config.pgOptionsCount),
+        questionCount: String(Math.min(25, Math.max(8, totalQuestionCount || 10))),
+        language: activeLangInfo.label,
+      });
+
+      const response = await fetch(`/api/exam/analyze-pdf?${query.toString()}`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/pdf',
+          'x-file-name': encodeURIComponent(file.name),
+        },
+        body: file,
+      });
+
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        throw new Error(data.error || `Gagal memproses file PDF (HTTP ${response.status}).`);
+      }
+
+      const nextExtracted = String(data.extractedText || '').trim();
+      const nextSummary = String(data.summaryMarkdown || '').trim();
+      const nextChapters = Array.isArray(data.chapters) ? data.chapters : [];
+      const nextQuestions = Array.isArray(data.questions) ? data.questions : [];
+
+      const referenceSummaryText =
+        nextSummary ||
+        nextExtracted ||
+        `[Referensi PDF: ${file.name} (${(file.size / (1024 * 1024)).toFixed(2)} MB)]`;
+
+      setPdfAnalysis({
+        fileName: file.name,
+        fileSizeBytes: file.size,
+        extractedText: nextExtracted,
+        documentTitle: data.documentTitle || file.name.replace(/\.pdf$/i, ''),
+        detectedTopic: data.detectedTopic || config.topic,
+        learningObjective: data.learningObjective || '',
+        summaryMarkdown: nextSummary,
+        chapters: nextChapters,
+        questions: nextQuestions,
+        selectedChapter: 'ALL',
+        aiAvailable: Boolean(data.aiAvailable),
+        aiError: data.aiError,
+      });
+
       setConfig((prev) => ({
         ...prev,
         referenceMode: 'pdf',
         referenceFileName: file.name,
-        referenceText:
-          extracted ||
-          `[Referensi PDF: ${file.name} — Silakan tempel ringkasan teks materi PDF di sini apabila PDF berbentuk hasil pindai gambar.]`,
+        referenceText: referenceSummaryText.slice(0, 12000),
       }));
-      flashNotice(
-        extracted
-          ? `Teks dari PDF "${file.name}" berhasil diekstrak (${extracted.length} karakter).`
-          : `PDF "${file.name}" dimuat. Anda dapat menempelkan kutipan teks tambahan di kolom di bawah.`
+
+      if (data.aiError) {
+        setPdfUploadError(String(data.aiError));
+      }
+
+      if (nextQuestions.length > 0) {
+        flashNotice(
+          `PDF "${file.name}" dianalisis! ${nextChapters.length} bab & ${nextQuestions.length} soal akurat dari isi dokumen otomatis dibuat.`
+        );
+      } else {
+        flashNotice(
+          `PDF "${file.name}" dimuat (${nextChapters.length} bab terdeteksi).`
+        );
+      }
+    } catch (err: any) {
+      // Fallback client buffer text extraction so user is never blocked
+      try {
+        const buffer = await file.arrayBuffer();
+        const extracted = extractReadableTextFromPdfBuffer(buffer);
+        setConfig((prev) => ({
+          ...prev,
+          referenceMode: 'pdf',
+          referenceFileName: file.name,
+          referenceText: extracted || `[Referensi PDF: ${file.name}]`,
+        }));
+      } catch {}
+      const msg = err?.message || 'Gagal menganalisis file PDF di server.';
+      setPdfUploadError(msg);
+      flashNotice(msg);
+    } finally {
+      setIsAnalyzingPdf(false);
+      e.target.value = '';
+    }
+  };
+
+  const handleRegeneratePdfQuestions = async (chapterOverride?: string) => {
+    if (!pdfAnalysis) return;
+    const chosenChapter = chapterOverride ?? pdfAnalysis.selectedChapter;
+    setIsRegeneratingPdfQuestions(true);
+    setPdfUploadError('');
+    try {
+      const response = await fetch('/api/exam/pdf-chapter-questions', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          fileName: pdfAnalysis.fileName,
+          extractedText: pdfAnalysis.extractedText,
+          chapters: pdfAnalysis.chapters,
+          selectedChapter: chosenChapter,
+          subject: config.subject,
+          gradeLabel: config.gradeLabel,
+          topic: config.topic,
+          pgOptionsCount: config.pgOptionsCount,
+          questionCount: Math.min(25, Math.max(8, totalQuestionCount || 10)),
+          language: activeLangInfo.label,
+        }),
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        throw new Error(data.error || 'Gagal membuat ulang soal dari bab PDF.');
+      }
+      setPdfAnalysis((prev) =>
+        prev
+          ? {
+              ...prev,
+              selectedChapter: chosenChapter,
+              summaryMarkdown: data.summaryMarkdown || prev.summaryMarkdown,
+              questions: Array.isArray(data.questions) ? data.questions : prev.questions,
+              aiAvailable: true,
+              aiError: undefined,
+            }
+          : prev
       );
-    } catch {
-      flashNotice('Gagal memproses file PDF.');
+      flashNotice(
+        `Soal diperbarui akurat sesuai ${
+          chosenChapter === 'ALL' ? 'seluruh bab PDF' : `Bab "${chosenChapter}"`
+        } & materi "${config.topic}"!`
+      );
+    } catch (err: any) {
+      const msg = err?.message || 'Gagal memperbarui soal dari bab PDF.';
+      setPdfUploadError(msg);
+      flashNotice(msg);
+    } finally {
+      setIsRegeneratingPdfQuestions(false);
     }
   };
 
@@ -1275,26 +1457,7 @@ Format jawaban WAJIB HANYA berupa JSON string array tanpa markdown.`;
 
   // Build dynamic structured preview items with rich stems, data tables & thorough explanations
   const structuredPreviewQuestions = useMemo(() => {
-    const list: {
-      number: number;
-      typeLabel: string;
-      sectionCode: string;
-      level: string;
-      difficultyLabel: string;
-      visualRole: ExamVisualRole | null;
-      visualLabel: string;
-      imagePrompt: string;
-      indicator: string;
-      stem: string;
-      dataTable?: { headers: string[]; rows: string[][] };
-      options?: string[];
-      answerKey: string;
-      scoreWeight: number;
-      coreConcept: string;
-      stepAnalysis: string[];
-      distractorNotes: string;
-      explanation: string;
-    }[] = [];
+    const list: ExamQuestionPreviewItem[] = [];
 
     const buckets: { label: string; code: string; count: number; scoreWeight: number }[] = [
       { label: 'Pilihan Ganda', code: 'PG', count: config.questionCounts.pg, scoreWeight: 2 },
@@ -1322,10 +1485,39 @@ Format jawaban WAJIB HANYA berupa JSON string array tanpa markdown.`;
       config.visualCounts.petaKonsep;
 
     const cleanTopic = config.topic.replace(/\([^)]*\)/g, '').trim() || config.subject;
-    const refSentences = (config.referenceText || '')
+
+    // Prioritize selected PDF chapter context when PDF mode is active
+    const activeChapterObj =
+      config.referenceMode === 'pdf' && pdfAnalysis && pdfAnalysis.selectedChapter !== 'ALL'
+        ? pdfAnalysis.chapters.find((ch) => ch.title === pdfAnalysis.selectedChapter)
+        : undefined;
+
+    const effectiveRefSource = activeChapterObj
+      ? `${activeChapterObj.summary} ${(activeChapterObj.keyPoints || []).join('. ')}`
+      : config.referenceText || '';
+
+    const refSentences = effectiveRefSource
       .split(/(?<=[.!?])\s+|\n+/)
       .map((s) => s.trim())
       .filter((s) => s.length > 22);
+
+    const pdfPool =
+      config.referenceMode === 'pdf' && pdfAnalysis && pdfAnalysis.questions.length > 0
+        ? pdfAnalysis.selectedChapter === 'ALL'
+          ? pdfAnalysis.questions
+          : pdfAnalysis.questions.filter(
+              (pq) =>
+                !pq.chapterTitle ||
+                pq.chapterTitle.toLowerCase() === pdfAnalysis.selectedChapter.toLowerCase()
+            )
+        : [];
+    const effectivePdfPool =
+      pdfPool.length > 0
+        ? pdfPool
+        : config.referenceMode === 'pdf' && pdfAnalysis
+        ? pdfAnalysis.questions
+        : [];
+    const usedPdfIndices = new Set<number>();
 
     const focusAngles = [
       `konsep inti dan unsur pembentuk ${cleanTopic}`,
@@ -1387,6 +1579,56 @@ Format jawaban WAJIB HANYA berupa JSON string array tanpa markdown.`;
               config.gradeLabel
             )
           : '';
+
+        // Match PDF-generated question first if available
+        let matchedPdfIdx = -1;
+        if (effectivePdfPool.length > 0) {
+          matchedPdfIdx = effectivePdfPool.findIndex(
+            (pq, idx) => !usedPdfIndices.has(idx) && pq.typeLabel === b.label
+          );
+          if (matchedPdfIdx === -1 && (b.label === 'Pilihan Ganda' || b.label === 'Isian Singkat' || b.label === 'Essay / Uraian' || b.label === 'Benar / Salah')) {
+            matchedPdfIdx = effectivePdfPool.findIndex((_pq, idx) => !usedPdfIndices.has(idx));
+          }
+        }
+
+        if (matchedPdfIdx !== -1) {
+          usedPdfIndices.add(matchedPdfIdx);
+          const pq = effectivePdfPool[matchedPdfIdx];
+          const normalizedOptions =
+            b.label === 'Pilihan Ganda' || b.label === 'PG Kompleks'
+              ? (pq.options && pq.options.length > 0
+                  ? pq.options.slice(0, letters.length)
+                  : letters.map((ltr, idx) => `${ltr}. Opsi ${idx + 1} terkait ${pq.coreConcept || cleanTopic}`))
+              : undefined;
+          const stepList =
+            Array.isArray(pq.stepAnalysis) && pq.stepAnalysis.length > 0
+              ? pq.stepAnalysis
+              : [`Analisis isi materi ${pq.chapterTitle || cleanTopic} dari dokumen PDF.`];
+          const pdfExplanation = `${pq.coreConcept} Langkah: ${stepList.join(' → ')} (${pq.distractorNotes || ''})`;
+
+          list.push({
+            number: qNo,
+            typeLabel: b.label,
+            sectionCode: b.code,
+            level: pq.level || cog,
+            difficultyLabel: pq.difficultyLabel || difficultyLabel,
+            visualRole,
+            visualLabel,
+            imagePrompt,
+            indicator: pq.indicator || `Menganalisis materi ${pq.chapterTitle || cleanTopic}`,
+            stem: pq.stem,
+            options: normalizedOptions,
+            answerKey: pq.answerKey || 'A',
+            scoreWeight: b.scoreWeight,
+            coreConcept: pq.coreConcept || `Konsep inti ${cleanTopic}`,
+            stepAnalysis: stepList,
+            distractorNotes: pq.distractorNotes || 'Sesuai dokumen PDF referensi.',
+            explanation: pdfExplanation,
+            chapterTitle: pq.chapterTitle || activeChapterObj?.title,
+          });
+          qNo++;
+          continue;
+        }
 
         const isArab = config.language === 'arab';
         const visualCueText = visualRole
@@ -1581,6 +1823,7 @@ Format jawaban WAJIB HANYA berupa JSON string array tanpa markdown.`;
           stepAnalysis,
           distractorNotes,
           explanation,
+          chapterTitle: activeChapterObj?.title,
         });
         qNo++;
       }
@@ -1636,6 +1879,7 @@ Format jawaban WAJIB HANYA berupa JSON string array tanpa markdown.`;
         stepAnalysis,
         distractorNotes,
         explanation: `${coreConcept} (${distractorNotes})`,
+        chapterTitle: cq.chapterTitle,
       };
     });
 
@@ -1660,7 +1904,7 @@ Format jawaban WAJIB HANYA berupa JSON string array tanpa markdown.`;
       ...item,
       number: idx + 1,
     }));
-  }, [config, totalQuestionCount, activeDesignStyle.label, customQuestions, shuffleSeed]);
+  }, [config, totalQuestionCount, activeDesignStyle.label, customQuestions, shuffleSeed, pdfAnalysis]);
 
   const naskahSectionRomanMap = useMemo(() => {
     const romanNumerals = ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X', 'XI', 'XII'];
@@ -1850,10 +2094,197 @@ Format jawaban WAJIB HANYA berupa JSON string array tanpa markdown.`;
     if (outputTab === 'naskah') return printSheetRef.current;
     if (outputTab === 'kisi') return kisiSheetRef.current;
     if (outputTab === 'kunci') return kunciSheetRef.current;
+    if (outputTab === 'kartu') return kartuSheetRef.current;
+    if (outputTab === 'ljk') return ljkSheetRef.current;
     if (outputTab === 'result' && generatedOutput && resultDocRef.current) {
       return resultDocRef.current;
     }
     return printSheetRef.current || resultDocRef.current;
+  };
+
+  const handleExportExamJson = () => {
+    const payload = {
+      schema: 'MediaAjar-ExamBank-v1',
+      exportedAt: new Date().toISOString(),
+      title: `${config.assessmentType} - ${config.subject} (${config.gradeLabel})`,
+      config: sanitizeConfigForPersistence(config),
+      pdfAnalysis: pdfAnalysis
+        ? {
+            fileName: pdfAnalysis.fileName,
+            documentTitle: pdfAnalysis.documentTitle,
+            summaryMarkdown: pdfAnalysis.summaryMarkdown,
+            chapters: pdfAnalysis.chapters,
+          }
+        : null,
+      questions: structuredPreviewQuestions,
+    };
+    const blob = new Blob([JSON.stringify(payload, null, 2)], {
+      type: 'application/json;charset=utf-8',
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `Bank-Soal-${config.subject.replace(/[^a-z0-9]/gi, '-')}-${config.gradeLabel.replace(/[^a-z0-9]/gi, '-')}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+    flashNotice(`File JSON (${structuredPreviewQuestions.length} soal + kisi-kisi + kunci) berhasil diunduh!`);
+  };
+
+  const handleImportExamJson = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const parsed = JSON.parse(text);
+
+      // Support collaboration json format too
+      if (parsed.configSnapshot) {
+        setTopicMode('manual');
+        setObjectiveMode('manual');
+        setConfig((prev) => ({
+          ...DEFAULT_EXAM_CONFIG,
+          ...parsed.configSnapshot,
+          kopSoal: {
+            ...DEFAULT_EXAM_CONFIG.kopSoal,
+            ...(parsed.configSnapshot.kopSoal || {}),
+            logoDataUrl: parsed.configSnapshot.kopSoal?.logoDataUrl || prev.kopSoal.logoDataUrl,
+            secondaryLogoDataUrl:
+              parsed.configSnapshot.kopSoal?.secondaryLogoDataUrl ||
+              prev.kopSoal.secondaryLogoDataUrl,
+          },
+        }));
+        if (parsed.generatedOutput) setGeneratedOutput(parsed.generatedOutput);
+        flashNotice(`Paket soal "${parsed.title || file.name}" berhasil diimpor!`);
+        return;
+      }
+
+      if (parsed.config) {
+        setTopicMode('manual');
+        setObjectiveMode('manual');
+        setConfig((prev) => ({
+          ...DEFAULT_EXAM_CONFIG,
+          ...parsed.config,
+          kopSoal: {
+            ...DEFAULT_EXAM_CONFIG.kopSoal,
+            ...(parsed.config.kopSoal || {}),
+            logoDataUrl: parsed.config.kopSoal?.logoDataUrl || prev.kopSoal.logoDataUrl,
+            secondaryLogoDataUrl:
+              parsed.config.kopSoal?.secondaryLogoDataUrl || prev.kopSoal.secondaryLogoDataUrl,
+          },
+        }));
+      }
+
+      if (Array.isArray(parsed.questions) && parsed.questions.length > 0) {
+        const importedQs: CustomExamQuestion[] = parsed.questions.map((q: any, idx: number) => ({
+          id: `imp-${Date.now()}-${idx}`,
+          typeLabel: q.typeLabel || 'Pilihan Ganda',
+          level: q.level || 'C3',
+          difficultyLabel:
+            q.difficultyLabel === 'Mudah' || q.difficultyLabel === 'Sulit'
+              ? q.difficultyLabel
+              : 'Sedang',
+          stem: String(q.stem || ''),
+          optionsText: Array.isArray(q.options) ? q.options.join('\n') : '',
+          answerKey: String(q.answerKey || 'A'),
+          scoreWeight: Number(q.scoreWeight) || 2,
+          explanation: String(q.coreConcept || q.explanation || ''),
+          chapterTitle: q.chapterTitle,
+        }));
+        setCustomQuestions(importedQs);
+        // Zero out generator counts when importing exact questions so imported questions appear cleanly 1..N
+        setConfig((prev) => ({
+          ...prev,
+          questionCounts: {
+            pg: 0,
+            isian: 0,
+            essay: 0,
+            pgKompleks: 0,
+            benarSalah: 0,
+            menjodohkan: 0,
+            urutan: 0,
+            isiTabel: 0,
+            sebabAkibat: 0,
+          },
+        }));
+        setOutputTab('naskah');
+        flashNotice(`Berhasil mengimpor ${importedQs.length} butir soal dari "${file.name}"!`);
+      } else {
+        flashNotice('File JSON tidak memuat daftar soal yang valid.');
+      }
+    } catch {
+      flashNotice('Gagal membaca file JSON. Pastikan format file valid.');
+    } finally {
+      e.target.value = '';
+    }
+  };
+
+  const handleExportCbtPackage = (format: 'json' | 'gift') => {
+    setShowExportCbtMenu(false);
+    const cleanSubj = config.subject.replace(/[^a-z0-9]/gi, '-');
+    if (format === 'json') {
+      const cbtData = {
+        format: 'CBT-Exam-Package-v1',
+        title: `${config.assessmentType} - ${config.subject}`,
+        subject: config.subject,
+        gradeLabel: config.gradeLabel,
+        durationMinutes: parseInt(config.kopSoal.durationText || '90', 10) || 90,
+        totalMaxScore,
+        items: structuredPreviewQuestions.map((q) => ({
+          no: q.number,
+          type: q.typeLabel,
+          cognitiveLevel: q.level,
+          stem: q.stem,
+          options: q.options || [],
+          answerKey: q.answerKey,
+          scoreWeight: q.scoreWeight,
+          explanation: q.coreConcept,
+        })),
+      };
+      const blob = new Blob([JSON.stringify(cbtData, null, 2)], {
+        type: 'application/json;charset=utf-8',
+      });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `Export-CBT-${cleanSubj}.json`;
+      a.click();
+      URL.revokeObjectURL(url);
+      flashNotice('Paket Export CBT (.json) siap diimpor ke aplikasi CBT!');
+      return;
+    }
+
+    // Moodle GIFT format (.txt)
+    const giftLines = structuredPreviewQuestions.map((q) => {
+      const safeStem = q.stem.replace(/([~=#{}:])/g, '\\$1');
+      if ((q.typeLabel === 'Pilihan Ganda' || q.typeLabel === 'Sebab-Akibat') && q.options?.length) {
+        const keyChar = q.answerKey.trim().charAt(0).toUpperCase();
+        const opts = q.options
+          .map((opt) => {
+            const ltr = opt.trim().charAt(0).toUpperCase();
+            const cleanOpt = opt.replace(/^[A-E]\.\s*/i, '').replace(/([~=#{}:])/g, '\\$1');
+            return `${ltr === keyChar ? '=' : '~'}${cleanOpt}`;
+          })
+          .join(' ');
+        return `::Soal ${q.number}:: ${safeStem} { ${opts} }`;
+      }
+      if (q.typeLabel === 'Benar / Salah') {
+        const isT = q.answerKey.toLowerCase().includes('benar');
+        return `::Soal ${q.number}:: ${safeStem} {${isT ? 'TRUE' : 'FALSE'}}`;
+      }
+      if (q.typeLabel === 'Isian Singkat') {
+        return `::Soal ${q.number}:: ${safeStem} { =${q.answerKey.replace(/([~=#{}:])/g, '\\$1')} }`;
+      }
+      return `::Soal ${q.number}:: ${safeStem} {}`;
+    });
+
+    const blob = new Blob([giftLines.join('\n\n')], { type: 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `Export-CBT-Moodle-GIFT-${cleanSubj}.txt`;
+    a.click();
+    URL.revokeObjectURL(url);
+    flashNotice('File CBT Moodle GIFT (.txt) berhasil diunduh!');
   };
 
   const handleExportPdf = async (forceBundle = false) => {
@@ -1984,7 +2415,7 @@ Format jawaban WAJIB HANYA berupa JSON string array tanpa markdown.`;
   const handleExportImage = async () => {
     const target = activeExportElement();
     if (!target) {
-      flashNotice('Buka tab Naskah Soal, Kisi-Kisi, atau Kunci Jawaban terlebih dahulu.');
+      flashNotice('Buka tab Soal, Kisi-Kisi, Kunci, Kartu, atau LJK terlebih dahulu.');
       return;
     }
     setIsExporting(true);
@@ -2002,6 +2433,13 @@ Format jawaban WAJIB HANYA berupa JSON string array tanpa markdown.`;
   };
 
   const handlePrintDocument = () => {
+    if (outputTab === 'kartu' || outputTab === 'ljk') {
+      setBundlePrintMode('none');
+      triggerNativePrintWithFallback(() => {
+        setShowPrintFallbackModal({ visible: true, mode: 'active' });
+      });
+      return;
+    }
     const scope: PrintPreviewScope =
       outputTab === 'kisi'
         ? 'kisi'
@@ -3278,24 +3716,36 @@ Format jawaban WAJIB HANYA berupa JSON string array tanpa markdown.`;
         )}
       </section>
 
-      {/* SECTION 4: MATERI REFERENSI (OPSIONAL) */}
+      {/* SECTION 4: MATERI REFERENSI (OPSIONAL — DUKUNG PDF HINGGA 50 MB + RINGKASAN & SOAL SESUAI BAB) */}
       <section className="print:hidden bg-white rounded-2xl p-4 sm:p-5 border border-slate-200 shadow-xs space-y-3">
-        <div>
-          <div className="flex items-center gap-2 text-sm sm:text-base font-black text-slate-900">
-            <BookOpen className="w-4 h-4 text-emerald-600" />
-            <span>Materi Referensi (Opsional)</span>
+        <div className="flex flex-wrap items-start justify-between gap-2">
+          <div>
+            <div className="flex items-center gap-2 text-sm sm:text-base font-black text-slate-900">
+              <BookOpen className="w-4 h-4 text-emerald-600" />
+              <span>Materi Referensi (Opsional)</span>
+            </div>
+            <p className="text-xs text-slate-500 mt-0.5">
+              Unggah PDF (maksimal <strong>50 MB</strong> per file) untuk otomatis membuat ringkasan &amp; pertanyaan akurat sesuai bab yang dipelajari dan materi yang ditulis.
+            </p>
           </div>
-          <p className="text-xs text-slate-500 mt-0.5">
-            Jika tidak diisi, AI akan membuat soal berdasarkan topik di atas.
-          </p>
+          <span className="px-2.5 py-1 rounded-lg bg-rose-50 border border-rose-200 text-[10.5px] font-extrabold text-rose-700">
+            Maks. PDF 50 MB / file
+          </span>
         </div>
 
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
           <button
             type="button"
-            onClick={() =>
-              setConfig((prev) => ({ ...prev, referenceMode: 'none', referenceText: '' }))
-            }
+            onClick={() => {
+              setPdfAnalysis(null);
+              setPdfUploadError('');
+              setConfig((prev) => ({
+                ...prev,
+                referenceMode: 'none',
+                referenceText: '',
+                referenceFileName: '',
+              }));
+            }}
             className={`px-3 py-2.5 rounded-xl border text-xs font-extrabold transition ${
               config.referenceMode === 'none'
                 ? 'bg-emerald-600 text-white border-emerald-600 shadow-xs'
@@ -3307,18 +3757,23 @@ Format jawaban WAJIB HANYA berupa JSON string array tanpa markdown.`;
 
           <button
             type="button"
+            disabled={isAnalyzingPdf}
             onClick={() => {
               setConfig((prev) => ({ ...prev, referenceMode: 'pdf' }));
               pdfInputRef.current?.click();
             }}
-            className={`px-3 py-2.5 rounded-xl border text-xs font-extrabold transition inline-flex items-center justify-center gap-1.5 ${
+            className={`px-3 py-2.5 rounded-xl border text-xs font-extrabold transition inline-flex items-center justify-center gap-1.5 disabled:opacity-60 ${
               config.referenceMode === 'pdf'
                 ? 'bg-rose-600 text-white border-rose-600 shadow-xs'
                 : 'bg-white hover:bg-slate-50 text-slate-700 border-slate-200'
             }`}
           >
-            <Upload className="w-3.5 h-3.5" />
-            <span>PDF</span>
+            {isAnalyzingPdf ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+            ) : (
+              <Upload className="w-3.5 h-3.5" />
+            )}
+            <span>{isAnalyzingPdf ? 'Menganalisis...' : 'PDF (Maks 50 MB)'}</span>
           </button>
 
           <button
@@ -3365,6 +3820,133 @@ Format jawaban WAJIB HANYA berupa JSON string array tanpa markdown.`;
           className="hidden"
         />
 
+        {isAnalyzingPdf && (
+          <div className="p-3.5 rounded-xl bg-rose-50 border border-rose-200 flex items-center gap-2.5 text-xs font-bold text-rose-900">
+            <Loader2 className="w-4 h-4 animate-spin text-rose-600 shrink-0" />
+            <span>
+              Membaca dokumen PDF, menyusun ringkasan otomatis, memetakan bab, dan membuat pertanyaan akurat sesuai materi...
+            </span>
+          </div>
+        )}
+
+        {pdfUploadError && (
+          <div className="p-3 rounded-xl bg-amber-50 border border-amber-300 flex items-start gap-2 text-xs font-semibold text-amber-950">
+            <AlertCircle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+            <div className="flex-1">{pdfUploadError}</div>
+          </div>
+        )}
+
+        {config.referenceMode === 'pdf' && pdfAnalysis && (
+          <div className="rounded-2xl border border-rose-200 bg-rose-50/50 p-3.5 sm:p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <div className="text-xs font-black text-rose-950 flex items-center gap-1.5">
+                  <Sparkles className="w-4 h-4 text-rose-600" />
+                  <span>Ringkasan Otomatis PDF: {pdfAnalysis.documentTitle}</span>
+                </div>
+                <div className="text-[11px] text-rose-800 mt-0.5">
+                  File: <strong>{pdfAnalysis.fileName}</strong> (
+                  {(pdfAnalysis.fileSizeBytes / (1024 * 1024)).toFixed(2)} MB) ·{' '}
+                  {pdfAnalysis.chapters.length} Bab terdeteksi ·{' '}
+                  {pdfAnalysis.questions.length} soal berbasis dokumen siap pakai
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-1.5">
+                {pdfAnalysis.detectedTopic && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setTopicMode('manual');
+                      if (pdfAnalysis.learningObjective) setObjectiveMode('manual');
+                      setConfig((prev) => ({
+                        ...prev,
+                        topic: pdfAnalysis.detectedTopic || prev.topic,
+                        learningObjective:
+                          pdfAnalysis.learningObjective || prev.learningObjective,
+                      }));
+                      flashNotice('Topik & Tujuan Pembelajaran dari PDF diterapkan ke form!');
+                    }}
+                    className="px-2.5 py-1.5 rounded-lg bg-white hover:bg-rose-100 border border-rose-300 text-rose-900 text-[11px] font-extrabold transition"
+                  >
+                    Terapkan Topik PDF
+                  </button>
+                )}
+                <button
+                  type="button"
+                  disabled={isRegeneratingPdfQuestions}
+                  onClick={() => handleRegeneratePdfQuestions()}
+                  className="px-2.5 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 disabled:opacity-60 text-white text-[11px] font-extrabold inline-flex items-center gap-1 transition"
+                >
+                  {isRegeneratingPdfQuestions ? (
+                    <Loader2 className="w-3 h-3 animate-spin" />
+                  ) : (
+                    <Sparkles className="w-3 h-3" />
+                  )}
+                  <span>Buat Soal Sesuai Bab &amp; Materi</span>
+                </button>
+              </div>
+            </div>
+
+            {pdfAnalysis.summaryMarkdown && (
+              <div className="bg-white rounded-xl border border-rose-200/80 p-3 text-xs text-slate-800 leading-relaxed whitespace-pre-line max-h-52 overflow-y-auto">
+                {pdfAnalysis.summaryMarkdown}
+              </div>
+            )}
+
+            {pdfAnalysis.chapters.length > 0 && (
+              <div className="space-y-1.5">
+                <div className="text-[11px] font-extrabold text-slate-700">
+                  Pilih Fokus Bab dari PDF (Soal akan menyesuaikan bab &amp; materi yang ditulis):
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setPdfAnalysis((prev) =>
+                        prev ? { ...prev, selectedChapter: 'ALL' } : prev
+                      )
+                    }
+                    className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border transition ${
+                      pdfAnalysis.selectedChapter === 'ALL'
+                        ? 'bg-slate-900 text-white border-slate-900'
+                        : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                    }`}
+                  >
+                    Semua Bab ({pdfAnalysis.chapters.length})
+                  </button>
+                  {pdfAnalysis.chapters.map((ch, idx) => {
+                    const active = pdfAnalysis.selectedChapter === ch.title;
+                    return (
+                      <button
+                        key={idx}
+                        type="button"
+                        onClick={() => {
+                          setPdfAnalysis((prev) =>
+                            prev ? { ...prev, selectedChapter: ch.title } : prev
+                          );
+                          setTopicMode('manual');
+                          setConfig((prev) => ({
+                            ...prev,
+                            topic: ch.title,
+                          }));
+                        }}
+                        className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border transition text-left ${
+                          active
+                            ? 'bg-rose-600 text-white border-rose-600'
+                            : 'bg-white text-slate-700 border-rose-200 hover:bg-rose-50'
+                        }`}
+                      >
+                        {ch.title}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
         {config.referenceMode !== 'none' && (
           <div className="space-y-1.5 pt-1">
             {config.referenceFileName && (
@@ -3387,7 +3969,7 @@ Format jawaban WAJIB HANYA berupa JSON string array tanpa markdown.`;
               rows={4}
               value={config.referenceText}
               onChange={(e) => setConfig((prev) => ({ ...prev, referenceText: e.target.value }))}
-              placeholder="Tempelkan atau ketik bacaan, ringkasan buku ajar, atau materi referensi di sini..."
+              placeholder="Ringkasan otomatis PDF atau tempelkan bacaan, ringkasan buku ajar, maupun materi referensi di sini..."
               className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 bg-slate-50 text-xs text-slate-800 focus:outline-hidden"
             />
           </div>
@@ -4615,124 +5197,324 @@ Format jawaban WAJIB HANYA berupa JSON string array tanpa markdown.`;
         </div>
       </section>
 
-      {/* SECTION 6: OUTPUT WORKSPACE (HASIL AI, NASKAH A4, KISI-KISI, KUNCI JAWABAN, PROMPT GAMBAR & PROMPT SOAL) */}
+      {/* SECTION 6: OUTPUT WORKSPACE (MENU KARTU HORIZONTAL & AKSI EKSPOR / CBT / KARTU / LJK) */}
       <section
         ref={outputSectionRef}
         className={`bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden print:border-0 print:shadow-none print:rounded-none print:overflow-visible ${
           showPrintPreviewModal ? 'print:hidden' : ''
         }`}
       >
-        <div className="print:hidden p-3 sm:p-4 bg-slate-100 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2.5">
-          <div className="flex flex-wrap items-center gap-1 p-1 bg-slate-200/80 rounded-xl text-xs font-bold">
+        <input
+          ref={examBankImportInputRef}
+          type="file"
+          accept=".json,application/json"
+          onChange={handleImportExamJson}
+          className="hidden"
+        />
+
+        <div className="print:hidden p-3.5 sm:p-4 bg-white border-b border-slate-200 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+          {/* Left: 6 Horizontal Icon-Tab Cards matching attached design */}
+          <div className="flex flex-wrap items-center gap-2">
             {(
               [
-                { id: 'result', label: 'Hasil AI' },
-                { id: 'naskah', label: `Naskah (${paperSpec.label})` },
-                { id: 'kisi', label: 'Kisi-Kisi' },
-                { id: 'kunci', label: 'Kunci Jawaban' },
-                { id: 'prompt-gambar', label: 'Prompt Gambar' },
-                { id: 'prompt', label: 'Prompt Soal' },
+                { id: 'naskah', label: 'Soal', icon: <FileText className="w-4 h-4" /> },
+                { id: 'kunci', label: 'Kunci', icon: <KeyRound className="w-4 h-4" /> },
+                { id: 'kisi', label: 'Kisi-Kisi', icon: <Table2 className="w-4 h-4" /> },
+                { id: 'kuis', label: 'Kuis', icon: <Gamepad2 className="w-4 h-4" /> },
+                { id: 'analisis', label: 'Analisis', icon: <PieChart className="w-4 h-4" /> },
+                { id: 'prompt-gambar', label: 'Prompt Gambar', icon: <Wand2 className="w-4 h-4" /> },
               ] as const
-            ).map((tab) => (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={() => setOutputTab(tab.id)}
-                className={`px-3 py-1.5 rounded-lg transition whitespace-nowrap ${
-                  outputTab === tab.id ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                {tab.label}
-              </button>
-            ))}
+            ).map((tab) => {
+              const isActive = outputTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setOutputTab(tab.id)}
+                  className={`min-w-[74px] sm:min-w-[82px] px-3 py-2.5 rounded-xl flex flex-col items-center justify-center gap-1 text-xs font-bold transition ${
+                    isActive
+                      ? 'bg-gradient-to-br from-indigo-500 to-purple-600 text-white shadow-md'
+                      : 'bg-slate-100 hover:bg-slate-200/80 text-slate-700'
+                  }`}
+                >
+                  {tab.icon}
+                  <span className="text-center leading-tight">{tab.label}</span>
+                </button>
+              );
+            })}
           </div>
 
-          <div className="flex flex-wrap items-center gap-1.5">
+          {/* Right: Pastel & Solid Action Button Cluster */}
+          <div className="flex flex-col items-start lg:items-end gap-1.5 relative">
+            {/* Row 1: JSON */}
             <button
               type="button"
-              onClick={() => handleOpenShareModal()}
-              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-800 text-xs font-bold transition"
-            >
-              <Share2 className="w-3.5 h-3.5" />
-              <span>Bagikan</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => openPrintPreview(outputTab === 'kisi' ? 'kisi' : outputTab === 'kunci' ? 'kunci' : 'naskah')}
-              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-amber-50 hover:bg-amber-100 border border-amber-300 text-amber-950 text-xs font-bold transition"
-            >
-              <Eye className="w-3.5 h-3.5" />
-              <span>Pratinjau ({paperSpec.label})</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => handleExportPdf(false)}
-              disabled={isExporting}
-              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-800 text-xs font-bold transition disabled:opacity-50"
+              onClick={handleExportExamJson}
+              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-emerald-100 hover:bg-emerald-200 text-emerald-800 text-xs font-extrabold transition"
             >
               <Download className="w-3.5 h-3.5" />
-              <span>PDF</span>
+              <span>JSON</span>
             </button>
-            <button
-              type="button"
-              onClick={() => handleExportPrintHtml(false)}
-              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-sky-50 hover:bg-sky-100 border border-sky-200 text-sky-900 text-xs font-bold transition"
-            >
-              <FileCode2 className="w-3.5 h-3.5" />
-              <span>File Siap Cetak</span>
-            </button>
-            <button
-              type="button"
-              onClick={handleExportWord}
-              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-blue-50 hover:bg-blue-100 border border-blue-200 text-blue-800 text-xs font-bold transition"
-            >
-              <FileText className="w-3.5 h-3.5" />
-              <span>Word</span>
-            </button>
-            <button
-              type="button"
-              onClick={handleCopyFormattedWord}
-              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-50 hover:bg-slate-200 border border-slate-300 text-slate-800 text-xs font-bold transition"
-            >
-              {copiedWordFormat ? (
-                <>
-                  <Check className="w-3.5 h-3.5 text-emerald-600" />
-                  <span className="text-emerald-700">Tersalin ke Word</span>
-                </>
-              ) : (
-                <>
-                  <Copy className="w-3.5 h-3.5" />
-                  <span>Salin ke Word</span>
-                </>
+
+            {/* Row 2: Export CBT */}
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => {
+                  setShowExportCbtMenu((v) => !v);
+                  setShowSettingsMenu(false);
+                }}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold shadow-xs transition"
+              >
+                <GraduationCap className="w-4 h-4" />
+                <span>Export CBT</span>
+              </button>
+              {showExportCbtMenu && (
+                <div className="absolute right-0 mt-1.5 w-52 bg-white rounded-xl border border-slate-200 shadow-xl p-1.5 z-30 space-y-1 text-xs">
+                  <button
+                    type="button"
+                    onClick={() => handleExportCbtPackage('json')}
+                    className="w-full text-left px-3 py-2 rounded-lg hover:bg-indigo-50 font-bold text-slate-800 flex items-center gap-2"
+                  >
+                    <FileJson className="w-3.5 h-3.5 text-indigo-600" />
+                    <span>Paket CBT (.json)</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleExportCbtPackage('gift')}
+                    className="w-full text-left px-3 py-2 rounded-lg hover:bg-indigo-50 font-bold text-slate-800 flex items-center gap-2"
+                  >
+                    <FileCode2 className="w-3.5 h-3.5 text-teal-600" />
+                    <span>Moodle GIFT (.txt)</span>
+                  </button>
+                </div>
               )}
-            </button>
+            </div>
+
+            {/* Row 3: Kirim ke CBT */}
             <button
               type="button"
-              onClick={handleExportImage}
-              disabled={isExporting}
-              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-purple-50 hover:bg-purple-100 border border-purple-200 text-purple-800 text-xs font-bold transition disabled:opacity-50"
+              onClick={() => setShowCbtModal(true)}
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-gradient-to-r from-teal-600 to-indigo-600 hover:from-teal-700 hover:to-indigo-700 text-white text-xs font-extrabold shadow-xs transition"
             >
-              <ImageIcon className="w-3.5 h-3.5" />
-              <span>PNG</span>
+              <Send className="w-3.5 h-3.5" />
+              <span>Kirim ke CBT</span>
             </button>
-            <button
-              type="button"
-              onClick={handlePrintDocument}
-              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold transition"
-            >
-              <Printer className="w-3.5 h-3.5" />
-              <span>Cetak Langsung</span>
-            </button>
-            <button
-              type="button"
-              onClick={handlePrintBundleSoalKunci}
-              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold transition"
-            >
-              <BookCheck className="w-3.5 h-3.5" />
-              <span>Cetak Soal + Kunci</span>
-            </button>
+
+            {/* Row 4: Import + Word */}
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => examBankImportInputRef.current?.click()}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-100 hover:bg-amber-200 text-amber-800 text-xs font-extrabold transition"
+              >
+                <Upload className="w-3.5 h-3.5" />
+                <span>Import</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleExportWord}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-sky-100 hover:bg-sky-200 text-sky-700 text-xs font-extrabold transition"
+              >
+                <FileText className="w-3.5 h-3.5" />
+                <span>Word</span>
+              </button>
+            </div>
+
+            {/* Row 5: PDF + Print */}
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => handleExportPdf(false)}
+                disabled={isExporting}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-rose-100 hover:bg-rose-200 text-rose-700 text-xs font-extrabold transition disabled:opacity-50"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>PDF</span>
+              </button>
+              <button
+                type="button"
+                onClick={handlePrintDocument}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-indigo-100 hover:bg-indigo-200 text-indigo-700 text-xs font-extrabold transition"
+              >
+                <Printer className="w-3.5 h-3.5" />
+                <span>Print</span>
+              </button>
+            </div>
+
+            {/* Row 6: Kartu + LJK */}
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => setOutputTab('kartu')}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-extrabold transition ${
+                  outputTab === 'kartu'
+                    ? 'bg-amber-500 text-white shadow-xs'
+                    : 'bg-amber-100 hover:bg-amber-200 text-amber-800'
+                }`}
+              >
+                <CreditCard className="w-3.5 h-3.5" />
+                <span>Kartu</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setOutputTab('ljk')}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-extrabold transition ${
+                  outputTab === 'ljk'
+                    ? 'bg-emerald-600 text-white shadow-xs'
+                    : 'bg-emerald-100 hover:bg-emerald-200 text-emerald-700'
+                }`}
+              >
+                <ListChecks className="w-3.5 h-3.5" />
+                <span>LJK</span>
+              </button>
+            </div>
+
+            {/* Row 7: Gambar + Gear Settings */}
+            <div className="flex flex-wrap items-center gap-1.5 relative">
+              <button
+                type="button"
+                onClick={handleExportImage}
+                disabled={isExporting}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-purple-100 hover:bg-purple-200 text-purple-700 text-xs font-extrabold transition disabled:opacity-50"
+              >
+                <ImageIcon className="w-3.5 h-3.5" />
+                <span>Gambar</span>
+              </button>
+              <button
+                type="button"
+                title="Pengaturan Cetak, Salin Word, Bagikan & Prompt"
+                onClick={() => {
+                  setShowSettingsMenu((v) => !v);
+                  setShowExportCbtMenu(false);
+                }}
+                className="inline-flex items-center justify-center p-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 transition"
+              >
+                <Settings className="w-4 h-4" />
+              </button>
+
+              {showSettingsMenu && (
+                <div className="absolute right-0 top-10 w-60 bg-white rounded-2xl border border-slate-200 shadow-xl p-2 z-30 space-y-1 text-xs">
+                  <div className="px-2.5 py-1 text-[10px] font-black uppercase tracking-wider text-slate-400">
+                    Opsi Dokumen ({paperSpec.label})
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowSettingsMenu(false);
+                      openPrintPreview(
+                        outputTab === 'kisi'
+                          ? 'kisi'
+                          : outputTab === 'kunci'
+                          ? 'kunci'
+                          : 'naskah'
+                      );
+                    }}
+                    className="w-full text-left px-3 py-2 rounded-xl hover:bg-amber-50 font-bold text-slate-800 flex items-center gap-2"
+                  >
+                    <Eye className="w-3.5 h-3.5 text-amber-600" />
+                    <span>Pratinjau Cetak ({paperSpec.label})</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowSettingsMenu(false);
+                      handlePrintBundleSoalKunci();
+                    }}
+                    className="w-full text-left px-3 py-2 rounded-xl hover:bg-emerald-50 font-bold text-slate-800 flex items-center gap-2"
+                  >
+                    <BookCheck className="w-3.5 h-3.5 text-emerald-600" />
+                    <span>Cetak Soal + Kunci</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowSettingsMenu(false);
+                      handleExportPrintHtml(false);
+                    }}
+                    className="w-full text-left px-3 py-2 rounded-xl hover:bg-sky-50 font-bold text-slate-800 flex items-center gap-2"
+                  >
+                    <FileCode2 className="w-3.5 h-3.5 text-sky-600" />
+                    <span>File Siap Cetak (.html)</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowSettingsMenu(false);
+                      handleCopyFormattedWord();
+                    }}
+                    className="w-full text-left px-3 py-2 rounded-xl hover:bg-slate-100 font-bold text-slate-800 flex items-center gap-2"
+                  >
+                    <Copy className="w-3.5 h-3.5 text-slate-600" />
+                    <span>{copiedWordFormat ? 'Tersalin ke Word!' : 'Salin ke Word'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowSettingsMenu(false);
+                      handleOpenShareModal();
+                    }}
+                    className="w-full text-left px-3 py-2 rounded-xl hover:bg-indigo-50 font-bold text-slate-800 flex items-center gap-2"
+                  >
+                    <Share2 className="w-3.5 h-3.5 text-indigo-600" />
+                    <span>Bagikan &amp; Kolaborasi</span>
+                  </button>
+                  <div className="border-t border-slate-100 my-1" />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowSettingsMenu(false);
+                      setOutputTab('result');
+                    }}
+                    className="w-full text-left px-3 py-2 rounded-xl hover:bg-purple-50 font-bold text-slate-800 flex items-center gap-2"
+                  >
+                    <Sparkles className="w-3.5 h-3.5 text-purple-600" />
+                    <span>Lihat Hasil AI Langsung</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowSettingsMenu(false);
+                      setOutputTab('prompt');
+                    }}
+                    className="w-full text-left px-3 py-2 rounded-xl hover:bg-amber-50 font-bold text-slate-800 flex items-center gap-2"
+                  >
+                    <FileText className="w-3.5 h-3.5 text-amber-600" />
+                    <span>Lihat Prompt Soal</span>
+                  </button>
+                </div>
+              )}
+            </div>
           </div>
         </div>
+
+        {/* Sub-bar indicator when viewing Kartu / LJK / Hasil AI / Prompt Soal */}
+        {(outputTab === 'kartu' ||
+          outputTab === 'ljk' ||
+          outputTab === 'result' ||
+          outputTab === 'prompt') && (
+          <div className="print:hidden px-4 py-2 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2 text-xs">
+            <span className="font-extrabold text-slate-700">
+              Tampilan Aktif:{' '}
+              <span className="text-indigo-700">
+                {outputTab === 'kartu'
+                  ? 'Kartu Soal Resmi'
+                  : outputTab === 'ljk'
+                  ? 'Lembar Jawaban Komputer (LJK)'
+                  : outputTab === 'result'
+                  ? 'Hasil Generasi AI'
+                  : 'Prompt Soal Lengkap'}
+              </span>
+            </span>
+            <button
+              type="button"
+              onClick={() => setOutputTab('naskah')}
+              className="px-2.5 py-1 rounded-lg bg-white border border-slate-300 hover:bg-slate-100 font-bold text-slate-700"
+            >
+              Kembali ke Soal ({paperSpec.label})
+            </button>
+          </div>
+        )}
 
         <div className={`p-4 sm:p-6 print:p-0 ${bundlePrintMode === 'soal-kunci' ? 'print:hidden' : ''}`}>
           {/* TAB 1: HASIL AI LANGSUNG + WORDBOOK A4 SIAP DOWNLOAD */}
@@ -6089,6 +6871,49 @@ Format jawaban WAJIB HANYA berupa JSON string array tanpa markdown.`;
               </div>
             </div>
           )}
+
+          {/* TAB 7: KUIS INTERAKTIF */}
+          {outputTab === 'kuis' && (
+            <ExamQuizTab
+              questions={structuredPreviewQuestions}
+              config={config}
+              customQuestionImages={customQuestionImages}
+            />
+          )}
+
+          {/* TAB 8: ANALISIS BUTIR SOAL */}
+          {outputTab === 'analisis' && (
+            <ExamAnalysisTab
+              questions={structuredPreviewQuestions}
+              config={config}
+              totalMaxScore={totalMaxScore}
+              pdfChapters={pdfAnalysis?.chapters}
+            />
+          )}
+
+          {/* TAB 9: KARTU SOAL RESMI */}
+          {outputTab === 'kartu' && (
+            <ExamKartuSoalTab
+              kartuRef={kartuSheetRef}
+              questions={structuredPreviewQuestions}
+              config={config}
+              fontOption={fontOption}
+              paperSpec={paperSpec}
+              curriculumTitle={activeCurriculum.descTitle}
+              customQuestionImages={customQuestionImages}
+            />
+          )}
+
+          {/* TAB 10: LEMBAR JAWABAN KOMPUTER (LJK) */}
+          {outputTab === 'ljk' && (
+            <ExamLjkTab
+              ljkRef={ljkSheetRef}
+              questions={structuredPreviewQuestions}
+              config={config}
+              fontOption={fontOption}
+              paperSpec={paperSpec}
+            />
+          )}
         </div>
 
         {/* BUNDLE PRINT OVERLAY (Cetak Soal + Kunci Jawaban Sekaligus Langsung — Format SAS) */}
@@ -6547,6 +7372,17 @@ Format jawaban WAJIB HANYA berupa JSON string array tanpa markdown.`;
         onCopyToWord={handleCopyFormattedWord}
         onUploadQuestionImage={handleUploadQuestionImage}
         onRemoveQuestionImage={handleRemoveQuestionImage}
+      />
+
+      <ExamCbtModal
+        isOpen={showCbtModal}
+        onClose={() => setShowCbtModal(false)}
+        config={config}
+        questions={structuredPreviewQuestions}
+        fullPrompt={fullPrompt}
+        generatedOutput={generatedOutput}
+        onLaunchQuizTab={() => setOutputTab('kuis')}
+        onNotice={flashNotice}
       />
     </div>
   );
