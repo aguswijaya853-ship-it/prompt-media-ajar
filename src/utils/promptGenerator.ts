@@ -464,7 +464,7 @@ Cantumkan referensi resmi termasuk Keputusan Kepala BSKAP No. 046 Tahun 2025, bu
 ${extraNotes}
 [ATURAN FORMAT OUTPUT MICROSOFT WORD]
 - Gunakan sintaks Heading (\`##\`, \`###\`), garis pemisah antar bagian (\`---\`), penanda kotak (\`>\`) untuk poin penting, dan tabel Markdown valid (\`| ... |\`) yang bersih.
-- Hindari penggunaan gambar berat atau karakter dekoratif berlebihan agar 100% bersih saat disalin ke Microsoft Word maupun diekspor ke PDF A4.`;
+- Hindari penggunaan gambar berat atau karakter dekoratif berlebihan agar 100% bersih saat disalin ke Microsoft Word maupun diekspor ke PDF.`;
 }
 
 export function generateEducationalPrompt(

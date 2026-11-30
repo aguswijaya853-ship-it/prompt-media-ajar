@@ -96,6 +96,91 @@ export interface VisualDesignStyleOption {
 }
 
 export type SheetLayoutMode = 'illustrated-lks' | 'formal-exam';
+export type ExamPaperSize = 'A4' | 'Legal' | 'Folio';
+export type SheetCountMode = 'auto' | 'manual';
+
+export interface ExamPaperSpec {
+  id: ExamPaperSize;
+  label: string;
+  fullLabel: string;
+  dimensionsLabel: string;
+  widthMm: number;
+  heightMm: number;
+  widthPt: number;
+  heightPt: number;
+  widthPx: number;
+  minHeightPx: number;
+  cssPageSize: string;
+  autoFirstPageBudget: number;
+  autoFormalFirstBudget: number;
+  autoNextPageBudget: number;
+  autoMaxPerPageFirst: number;
+  autoMaxPerPageNext: number;
+}
+
+export const EXAM_PAPER_SIZES: Record<ExamPaperSize, ExamPaperSpec> = {
+  A4: {
+    id: 'A4',
+    label: 'A4',
+    fullLabel: 'A4 (210 × 297 mm)',
+    dimensionsLabel: '210 × 297 mm',
+    widthMm: 210,
+    heightMm: 297,
+    widthPt: 595.3,
+    heightPt: 841.9,
+    widthPx: 794,
+    minHeightPx: 1123,
+    cssPageSize: 'A4 portrait',
+    autoFirstPageBudget: 5.9,
+    autoFormalFirstBudget: 7.0,
+    autoNextPageBudget: 8.4,
+    autoMaxPerPageFirst: 7,
+    autoMaxPerPageNext: 8,
+  },
+  Legal: {
+    id: 'Legal',
+    label: 'Legal',
+    fullLabel: 'Legal (216 × 356 mm)',
+    dimensionsLabel: '216 × 356 mm',
+    widthMm: 215.9,
+    heightMm: 355.6,
+    widthPt: 612,
+    heightPt: 1008,
+    widthPx: 816,
+    minHeightPx: 1344,
+    cssPageSize: '215.9mm 355.6mm',
+    autoFirstPageBudget: 7.5,
+    autoFormalFirstBudget: 8.6,
+    autoNextPageBudget: 10.4,
+    autoMaxPerPageFirst: 9,
+    autoMaxPerPageNext: 10,
+  },
+  Folio: {
+    id: 'Folio',
+    label: 'Folio (F4)',
+    fullLabel: 'Folio / F4 (215 × 330 mm)',
+    dimensionsLabel: '215 × 330 mm',
+    widthMm: 215,
+    heightMm: 330,
+    widthPt: 609.4,
+    heightPt: 935.4,
+    widthPx: 813,
+    minHeightPx: 1247,
+    cssPageSize: '215mm 330mm',
+    autoFirstPageBudget: 6.9,
+    autoFormalFirstBudget: 8.0,
+    autoNextPageBudget: 9.6,
+    autoMaxPerPageFirst: 8,
+    autoMaxPerPageNext: 9,
+  },
+};
+
+export function getExamPaperSpec(paperSize?: ExamPaperSize): ExamPaperSpec {
+  if (paperSize && EXAM_PAPER_SIZES[paperSize]) {
+    return EXAM_PAPER_SIZES[paperSize];
+  }
+  return EXAM_PAPER_SIZES.A4;
+}
 
 export interface ExamGeneratorConfig {
   curriculum: ExamCurriculumId;
@@ -120,6 +205,9 @@ export interface ExamGeneratorConfig {
   visualCounts: VisualMultimediaCounts;
   imageDesignStyle: string;
   sheetLayoutMode: SheetLayoutMode;
+  paperSize: ExamPaperSize;
+  sheetCountMode: SheetCountMode;
+  manualSheetCount: number;
   kopSoal: KopSoalConfig;
   includeKisiKisi: boolean;
   includeAnswerKey: boolean;
@@ -1422,7 +1510,7 @@ export const EXAM_QUICK_PRESETS: QuickPresetDefinition[] = [
       },
       difficulty: { mudah: 40, sedang: 40, sulit: 20 },
       cognitiveLevels: ['C2', 'C3', 'C4'],
-      visualCounts: { ilustrasi: 1, diagram: 0, petaKonsep: 0 },
+      visualCounts: { ilustrasi: 0, diagram: 0, petaKonsep: 0 },
     },
   },
   {
@@ -1632,9 +1720,12 @@ export const DEFAULT_EXAM_CONFIG: ExamGeneratorConfig = {
   },
   difficulty: { mudah: 30, sedang: 50, sulit: 20 },
   cognitiveLevels: ['C2', 'C3', 'C4'],
-  visualCounts: { ilustrasi: 1, diagram: 0, petaKonsep: 0 },
+  visualCounts: { ilustrasi: 0, diagram: 0, petaKonsep: 0 },
   imageDesignStyle: 'Canva Edukasi (Ceria, Ilustratif, Ramah Anak)',
   sheetLayoutMode: 'illustrated-lks',
+  paperSize: 'A4',
+  sheetCountMode: 'auto',
+  manualSheetCount: 2,
   kopSoal: {
     enabled: true,
     institutionLine1: 'PEMERINTAH KABUPATEN / KOTA SETEMPAT',
@@ -1669,6 +1760,77 @@ export function sumQuestionCounts(counts: QuestionTypeCounts): number {
   );
 }
 
+export function splitItemsIntoExamSheets<T>(
+  items: T[],
+  getWeight: (item: T, idx: number) => number,
+  options: {
+    paperSize?: ExamPaperSize;
+    sheetCountMode?: SheetCountMode;
+    manualSheetCount?: number;
+    sheetLayoutMode?: SheetLayoutMode;
+    includeKisiOnFirstPage?: boolean;
+  }
+): T[][] {
+  if (items.length === 0) return [];
+  const paperSpec = getExamPaperSpec(options.paperSize);
+
+  if (options.sheetCountMode === 'manual') {
+    const requested = Math.max(1, Math.round(options.manualSheetCount || 1));
+    const targetSheets = Math.min(requested, items.length);
+    if (targetSheets === 1) {
+      return [items.slice()];
+    }
+    const n = items.length;
+    const base = Math.floor(n / targetSheets);
+    const rem = n % targetSheets;
+    // Place remainder items onto later pages so Sheet 1 (which carries Kop & Identitas) stays spacious
+    const pages: T[][] = [];
+    let cursor = 0;
+    for (let s = 0; s < targetSheets; s++) {
+      const extra = s >= targetSheets - rem ? 1 : 0;
+      const count = base + extra;
+      pages.push(items.slice(cursor, cursor + count));
+      cursor += count;
+    }
+    return pages;
+  }
+
+  const isIllustrated = (options.sheetLayoutMode || 'illustrated-lks') === 'illustrated-lks';
+  const firstPageBudget =
+    isIllustrated && options.includeKisiOnFirstPage
+      ? paperSpec.autoFirstPageBudget
+      : paperSpec.autoFormalFirstBudget;
+  const nextPageBudget = paperSpec.autoNextPageBudget;
+
+  const pages: T[][] = [];
+  let currentPage: T[] = [];
+  let currentWeight = 0;
+  let budget = firstPageBudget;
+
+  for (let i = 0; i < items.length; i++) {
+    const item = items[i];
+    const w = getWeight(item, i);
+    const maxPerPage =
+      pages.length === 0 ? paperSpec.autoMaxPerPageFirst : paperSpec.autoMaxPerPageNext;
+    if (
+      currentPage.length > 0 &&
+      (currentWeight + w > budget || currentPage.length >= maxPerPage)
+    ) {
+      pages.push(currentPage);
+      currentPage = [item];
+      currentWeight = w;
+      budget = nextPageBudget;
+    } else {
+      currentPage.push(item);
+      currentWeight += w;
+    }
+  }
+  if (currentPage.length > 0) {
+    pages.push(currentPage);
+  }
+  return pages;
+}
+
 export interface IllustratedSheetPromptItem {
   sheetNumber: number;
   totalSheets: number;
@@ -1681,6 +1843,7 @@ export function buildIllustratedSheetPrompts(
 ): IllustratedSheetPromptItem[] {
   const totalQuestions = Math.max(sumQuestionCounts(config.questionCounts), 1);
   const styleObj = getVisualDesignStyleByLabel(config.imageDesignStyle);
+  const paperSpec = getExamPaperSpec(config.paperSize);
   const schoolTitle = config.schoolName.trim() || 'SD NEGERI / MADRASAH NUSANTARA';
   const inst1 = config.kopSoal?.institutionLine1 || 'PEMERINTAH KABUPATEN / KOTA SETEMPAT';
   const inst2 = config.kopSoal?.institutionLine2 || 'DINAS PENDIDIKAN DAN KEBUDAYAAN';
@@ -1688,19 +1851,19 @@ export function buildIllustratedSheetPrompts(
   const examTitle = config.kopSoal?.examHeaderTitle || config.assessmentType;
   const academicYear = config.kopSoal?.academicYear || '2026 / 2027';
 
-  // Split large question sets across clean A4 sheets (Sheet 1 fits ~6 questions due to Kop + Kisi, next sheets fit ~8 questions)
-  const ranges: { start: number; end: number }[] = [];
-  if (totalQuestions <= 8) {
-    ranges.push({ start: 1, end: totalQuestions });
-  } else {
-    ranges.push({ start: 1, end: Math.min(6, totalQuestions) });
-    let cursor = 7;
-    while (cursor <= totalQuestions) {
-      const end = Math.min(cursor + 7, totalQuestions);
-      ranges.push({ start: cursor, end });
-      cursor = end + 1;
-    }
-  }
+  const numbers = Array.from({ length: totalQuestions }, (_, i) => i + 1);
+  const partitioned = splitItemsIntoExamSheets(numbers, () => 1.0, {
+    paperSize: config.paperSize,
+    sheetCountMode: config.sheetCountMode,
+    manualSheetCount: config.manualSheetCount,
+    sheetLayoutMode: config.sheetLayoutMode,
+    includeKisiOnFirstPage: config.includeKisiKisi,
+  });
+
+  const ranges = partitioned.map((chunk) => ({
+    start: chunk[0],
+    end: chunk[chunk.length - 1],
+  }));
 
   return ranges.map((r, idx) => {
     const sheetNumber = idx + 1;
@@ -1719,14 +1882,14 @@ export function buildIllustratedSheetPrompts(
       ? `- **FOOTER POJOK KANAN BAWAH**: Ilustrasi maskot siswa ramah anak + kotak motivasi berwarna lembut bertuliskan "★ Selamat Mengerjakan! Raih Prestasi dengan Jujur dan Percaya Diri!" di atas latar ilustrasi alam/edukasi lembut.`
       : `- **FOOTER HALAMAN**: Penanda halaman rapi di bagian bawah bertuliskan "Halaman ${sheetNumber} dari ${totalSheets} — Lanjut ke Lembar Berikutnya ➔".`;
 
-    const promptText = `Buatlah GAMBAR DESAIN LEMBAR SOAL JADI SIAP CETAK UKURAN A4 PORTRAIT (3:4), gaya visual "${styleObj.index}. ${styleObj.label}" (${styleObj.promptDirective}), meniru tata letak LKS/Workbook Sekolah Bergambar Indonesia modern yang super rapi, jelas terbaca, dan penuh warna edukatif:
+    const promptText = `Buatlah GAMBAR DESAIN LEMBAR SOAL JADI SIAP CETAK UKURAN ${paperSpec.fullLabel.toUpperCase()} PORTRAIT (3:4), gaya visual "${styleObj.index}. ${styleObj.label}" (${styleObj.promptDirective}), meniru tata letak LKS/Workbook Sekolah Bergambar Indonesia modern yang super rapi, jelas terbaca, dan penuh warna edukatif:
 
 [IDENTITAS HALAMAN: LEMBAR ${sheetNumber} DARI ${totalSheets} (${questionRangeLabel})]
 ${headerSpec}
 - **ISI UTAMA (LAYOUT 2 KOLOM RAPI)**: "B. Naskah Soal (${questionRangeLabel} dari total ${totalQuestions} soal)" dengan badge judul bagian berwarna oranye/pastel (mis. "I. Pilihan Ganda", "II. Isian Singkat", "III. Uraian") dan teks Bahasa Indonesia tajam bebas salah ketik mengenai "${config.topic}" (${config.subject}, ${config.gradeLabel}).
 - **STIMULUS GAMBAR DI DALAM SOAL**: Sertakan ilustrasi edukatif, diagram berlabel, dan tabel perbandingan data yang relevan dengan "${config.topic}" langsung di bawah soal yang membutuhkan gambar, dilengkapi opsi A, B, C, D${config.pgOptionsCount === 5 ? ', E' : ''} dalam format 2 kolom yang rapi.
 ${footerSpec}
-- **KUALITAS CETAK**: Resolusi tinggi, tipografi sans-serif bersih, latar putih bersih pada area teks soal agar hemat tinta dan nyaman dicetak langsung pada kertas A4.`;
+- **KUALITAS CETAK**: Resolusi tinggi, tipografi sans-serif bersih, latar putih bersih pada area teks soal agar hemat tinta dan nyaman dicetak langsung pada kertas ${paperSpec.label}.`;
 
     return {
       sheetNumber,
@@ -1795,27 +1958,29 @@ export function buildFullExamPrompt(config: ExamGeneratorConfig): string {
     ? `\n- Kop Soal Resmi : ${config.kopSoal.institutionLine1} / ${config.kopSoal.institutionLine2} · ${config.schoolName.trim() || 'Sekolah'} · ${config.kopSoal.examHeaderTitle} TA ${config.kopSoal.academicYear} · Waktu ${config.kopSoal.durationText}`
     : '';
 
+  const paperSpec = getExamPaperSpec(config.paperSize);
+
   const layoutModeInstruction =
     config.sheetLayoutMode === 'illustrated-lks'
-      ? `Lembar Soal Bergambar Ilustratif A4 (Gaya LKS / Canva Edukasi — dilengkapi Kop Sekolah, Identitas Siswa, Petunjuk Pengerjaan, Kisi-Kisi, stimulus gambar/diagram di dalam butir soal, dan kotak motivasi)`
-      : `Naskah Soal SAS Standar Sekolah Resmi — Kertas A4, Margin Standar (2 cm), Font Times New Roman 12pt, Spasi 1,15 (Hitam-Putih Formal, Rapi, Siap Cetak & Siap Diperbanyak)`;
+      ? `Lembar Soal Bergambar Ilustratif ${paperSpec.label} (Gaya LKS / Canva Edukasi — dilengkapi Kop Sekolah, Identitas Siswa, Petunjuk Pengerjaan, Kisi-Kisi, stimulus gambar/diagram di dalam butir soal, dan kotak motivasi)`
+      : `Naskah Soal SAS Standar Sekolah Resmi — Kertas ${paperSpec.fullLabel}, Margin Standar (2 cm), Font Times New Roman 12pt, Spasi 1,15 (Hitam-Putih Formal, Rapi, Siap Cetak & Siap Diperbanyak)`;
 
   const multiSheetInstruction =
-    totalQuestions > 8
-      ? `Karena jumlah soal banyak (${totalQuestions} butir), bagi rapi sesuai ukuran kertas A4 menjadi **${sheetPrompts.length} lembar** dengan nomor urut 1 s.d. ${totalQuestions} yang utuh dan tidak meloncat, serta **Kunci Jawaban WAJIB ditempatkan pada halaman terpisah**.`
-      : `Susun tata letak proporsional pas pada ukuran kertas A4 siap cetak dengan nomor urut benar (1 s.d. ${totalQuestions}) dan Kunci Jawaban di halaman terpisah.`;
+    sheetPrompts.length > 1
+      ? `Susun rapi sesuai ukuran kertas ${paperSpec.fullLabel} menjadi **${sheetPrompts.length} lembar** dengan nomor urut 1 s.d. ${totalQuestions} yang utuh dan tidak meloncat, serta **Kunci Jawaban WAJIB ditempatkan pada halaman terpisah**.`
+      : `Susun tata letak proporsional pas pada ukuran kertas ${paperSpec.fullLabel} siap cetak dengan nomor urut benar (1 s.d. ${totalQuestions}) dan Kunci Jawaban di halaman terpisah.`;
 
-  return `Anda adalah Pakar Asesmen Pendidikan Indonesia, Penulis Soal Standar SAS / TKA / ANBK / Kurikulum Nasional, sekaligus Penyusun Naskah Ujian Resmi Sekolah A4 Siap Cetak & Download untuk ${config.targetAI.toUpperCase()}.
+  return `Anda adalah Pakar Asesmen Pendidikan Indonesia, Penulis Soal Standar SAS / TKA / ANBK / Kurikulum Nasional, sekaligus Penyusun Naskah Ujian Resmi Sekolah ${paperSpec.label} Siap Cetak & Download untuk ${config.targetAI.toUpperCase()}.
 
 TUGAS UTAMA:
 SUSUNKAN NASKAH SOAL SAS STANDAR SEKOLAH YANG RAPI, DETAIL MENYELURUH, DAN SIAP CETAK LANGSUNG / DOWNLOAD (.docx / PDF / cetak langsung)!
 
-[KETENTUAN TIPOGRAFI, KERTAS A4 & TATA LETAK BAKU SAS]
-- Ukuran Kertas & Margin : Kertas **A4 Portrait (210 × 297 mm)**, **margin standar (20 mm / 2 cm)**
+[KETENTUAN TIPOGRAFI, KERTAS ${paperSpec.label.toUpperCase()} & TATA LETAK BAKU SAS]
+- Ukuran Kertas & Margin : Kertas **${paperSpec.fullLabel} Portrait**, **margin standar (20 mm / 2 cm)**
 - Font & Spasi : **Times New Roman ukuran 12pt**, **spasi baris 1,15** (tabel isi boleh 11pt agar rapi)
 - Mode Tampilan Lembar Soal : ${layoutModeInstruction}
 - Aturan Penomoran & Halaman : ${multiSheetInstruction}
-- Jika dijalankan pada AI yang mendukung Artifacts/Canvas/HTML-SVG (seperti Claude AI / ChatGPT / Gemini Canvas), render sekaligus sebagai **Dokumen Wordbook A4 Siap Cetak (.html/.docx/PDF)** dengan Times New Roman 12pt, spasi 1,15, serta halaman Kunci Jawaban terpisah.
+- Jika dijalankan pada AI yang mendukung Artifacts/Canvas/HTML-SVG (seperti Claude AI / ChatGPT / Gemini Canvas), render sekaligus sebagai **Dokumen Wordbook ${paperSpec.label} Siap Cetak (.html/.docx/PDF)** dengan Times New Roman 12pt, spasi 1,15, serta halaman Kunci Jawaban terpisah.
 
 [IDENTITAS & KURIKULUM]
 - Kurikulum Acuan : ${curr.descTitle} (${curr.tags.join(', ')})

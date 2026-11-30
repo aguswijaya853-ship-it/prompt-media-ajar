@@ -953,7 +953,7 @@ ${questionsMarkdown}${answerKeyMarkdown}`.trim();
             onClick={handleDownloadPdf}
             disabled={exportingType !== null}
             className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-extrabold shadow-xs transition active:scale-95 disabled:opacity-50 whitespace-nowrap"
-            title="Unduh file PDF A4 multi-halaman siap cetak"
+            title="Unduh file PDF multi-halaman siap cetak"
           >
             {exportingType === 'pdf' ? (
               <Loader2 className="w-3.5 h-3.5 animate-spin text-white" />

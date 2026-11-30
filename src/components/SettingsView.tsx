@@ -131,7 +131,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         </div>
       </div>
 
-      {/* Card: Variasi Font Dokumen Naskah SAS, Modul Ajar, Word & PDF A4 */}
+      {/* Card: Variasi Font Dokumen Naskah SAS, Modul Ajar, Word & PDF */}
       <div className="bg-white rounded-2xl p-6 border border-slate-200 shadow-xs space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <label className="text-sm font-extrabold text-slate-800 flex items-center gap-2">
@@ -144,7 +144,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         </div>
 
         <p className="text-xs text-slate-600 leading-relaxed">
-          Pilih jenis huruf standar untuk tampilan Pratinjau A4, cetak langsung, ekspor Microsoft Word (.doc), Salin Rapi ke Word, File HTML Siap Cetak, dan PDF A4 (ukuran 12pt, spasi baris 1,15).
+          Pilih jenis huruf standar untuk tampilan Pratinjau Cetak, cetak langsung, ekspor Microsoft Word (.doc), Salin Rapi ke Word, File HTML Siap Cetak, dan PDF (ukuran 12pt, spasi baris 1,15).
         </p>
 
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">

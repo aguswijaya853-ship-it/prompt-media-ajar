@@ -21,11 +21,15 @@ import {
   COGNITIVE_LEVEL_OPTIONS,
   DEFAULT_EXAM_CONFIG,
   VISUAL_DESIGN_STYLES_36,
+  EXAM_PAPER_SIZES,
+  getExamPaperSpec,
+  splitItemsIntoExamSheets,
   getVisualDesignStyleByLabel,
   getAssessmentTypesGroupedByStage,
   ExamGeneratorConfig,
   ExamSchoolStage,
   ExamLanguage,
+  ExamPaperSize,
   QuestionTypeCounts,
   VisualMultimediaCounts,
   QuickPresetDefinition,
@@ -259,6 +263,15 @@ export const ExamGeneratorView: React.FC<ExamGeneratorViewProps> = ({
               : DEFAULT_EXAM_CONFIG.imageDesignStyle,
           sheetLayoutMode:
             parsed.sheetLayoutMode === 'formal-exam' ? 'formal-exam' : 'illustrated-lks',
+          paperSize:
+            parsed.paperSize === 'Legal' || parsed.paperSize === 'Folio'
+              ? parsed.paperSize
+              : 'A4',
+          sheetCountMode: parsed.sheetCountMode === 'manual' ? 'manual' : 'auto',
+          manualSheetCount:
+            typeof parsed.manualSheetCount === 'number' && parsed.manualSheetCount >= 1
+              ? Math.min(20, Math.round(parsed.manualSheetCount))
+              : DEFAULT_EXAM_CONFIG.manualSheetCount,
           targetAI: 'claude',
         };
       }
@@ -576,6 +589,11 @@ export const ExamGeneratorView: React.FC<ExamGeneratorViewProps> = ({
         String(item.index).includes(q)
     );
   }, [styleSearchQuery]);
+
+  const paperSpec = useMemo(
+    () => getExamPaperSpec(config.paperSize),
+    [config.paperSize]
+  );
 
   const fullPrompt = useMemo(() => buildFullExamPrompt(config), [config]);
 
@@ -1667,33 +1685,27 @@ Format jawaban WAJIB HANYA berupa JSON string array tanpa markdown.`;
     [config]
   );
 
-  // Automatic Length-Aware Sequential Multi-Page A4 Pagination for Naskah A4
+  // Multi-page pagination (Otomatis sesuai ukuran kertas A4/Legal/Folio & panjang soal, atau Pilih Manual jumlah lembar)
   const naskahPages = useMemo(() => {
     type QItem = (typeof structuredPreviewQuestions)[number];
-    const pages: QItem[][] = [];
-    if (structuredPreviewQuestions.length === 0) return pages;
+    if (structuredPreviewQuestions.length === 0) return [] as QItem[][];
 
     const getWeight = (q: QItem) => {
       let w = 0.85;
-      // Stem text length weight
       const stemLen = q.stem ? q.stem.length : 0;
       if (stemLen > 120) {
         w += Math.min(1.4, (stemLen - 120) / 160);
       }
-      // Options length weight
       if (q.options && q.options.length > 0) {
         const optsChars = q.options.reduce((sum, o) => sum + o.length, 0);
         w += 0.35 + Math.min(1.2, optsChars / 240);
       }
-      // Visual / uploaded image weight
       if (q.visualRole || customQuestionImages[q.number]) {
         w += 1.65;
       }
-      // Data table weight
       if (q.dataTable) {
         w += 0.9 + Math.min(1.0, (q.dataTable.rows?.length || 2) * 0.3);
       }
-      // Question type space weight
       if (q.typeLabel === 'Essay / Uraian') w += 0.7;
       else if (q.typeLabel === 'Menjodohkan' || q.typeLabel === 'Isi Tabel') w += 0.5;
       else if (q.typeLabel === 'Isian Singkat' || q.typeLabel === 'Benar / Salah') w -= 0.15;
@@ -1701,32 +1713,22 @@ Format jawaban WAJIB HANYA berupa JSON string array tanpa markdown.`;
       return Math.max(0.75, w);
     };
 
-    const isIllustrated = (config.sheetLayoutMode || 'illustrated-lks') === 'illustrated-lks';
-    const firstPageBudget = isIllustrated && config.includeKisiKisi ? 5.9 : 7.0;
-    const nextPageBudget = 8.4;
-
-    let currentPage: QItem[] = [];
-    let currentWeight = 0;
-    let budget = firstPageBudget;
-
-    for (const q of structuredPreviewQuestions) {
-      const w = getWeight(q);
-      const maxPerPage = pages.length === 0 ? 7 : 8;
-      if (currentPage.length > 0 && (currentWeight + w > budget || currentPage.length >= maxPerPage)) {
-        pages.push(currentPage);
-        currentPage = [q];
-        currentWeight = w;
-        budget = nextPageBudget;
-      } else {
-        currentPage.push(q);
-        currentWeight += w;
-      }
-    }
-    if (currentPage.length > 0) {
-      pages.push(currentPage);
-    }
-    return pages;
-  }, [structuredPreviewQuestions, config.sheetLayoutMode, config.includeKisiKisi, customQuestionImages]);
+    return splitItemsIntoExamSheets(structuredPreviewQuestions, getWeight, {
+      paperSize: config.paperSize,
+      sheetCountMode: config.sheetCountMode,
+      manualSheetCount: config.manualSheetCount,
+      sheetLayoutMode: config.sheetLayoutMode,
+      includeKisiOnFirstPage: config.includeKisiKisi,
+    });
+  }, [
+    structuredPreviewQuestions,
+    config.paperSize,
+    config.sheetCountMode,
+    config.manualSheetCount,
+    config.sheetLayoutMode,
+    config.includeKisiKisi,
+    customQuestionImages,
+  ]);
 
   // Automatic Multi-Page A4 Pagination for Kisi-Kisi
   const kisiPages = useMemo(() => {
@@ -1770,6 +1772,7 @@ Format jawaban WAJIB HANYA berupa JSON string array tanpa markdown.`;
         categoryTitle: config.schoolName || 'Kuis & Soal Evaluasi',
         targetAI: config.targetAI,
         fontFamily: documentFont,
+        paperSize: config.paperSize || 'A4',
         kopSoal: {
           ...config.kopSoal,
           schoolName: config.schoolName,
@@ -1836,7 +1839,7 @@ Format jawaban WAJIB HANYA berupa JSON string array tanpa markdown.`;
       .map((q) => `- **Soal #${q.number} (${q.visualLabel})**:\n  \`${q.imagePrompt.replace(/\n/g, ' ')}\``)
       .join('\n\n');
 
-    return `# ${config.kopSoal.examHeaderTitle || config.assessmentType}\n\n- **Sekolah / Madrasah**: ${config.schoolName || '-'}\n- **Penyusun**: ${config.teacherName || '-'}\n- **Kurikulum**: ${activeCurriculum.descTitle}\n- **Jenjang / Kelas**: ${stageConfig.label} — ${config.gradeLabel}\n- **Mata Pelajaran**: ${config.subject}\n- **Topik / Materi**: ${config.topic}\n\n### Petunjuk Pengerjaan\n1. Berdoalah sebelum mulai mengerjakan soal.\n2. Tulislah identitas diri pada kolom yang tersedia.\n3. Periksa kelengkapan nomor urut soal (1–${totalQuestionCount}) sebelum mengerjakan.\n4. Dahulukan soal yang dianggap mudah dan periksa kembali sebelum dikumpulkan.\n\n## A. Kisi-Kisi Penyusunan Soal\n| No | Indikator Soal | Bentuk Soal | Level | Kesulitan | Stimulus Visual |\n| :-: | :--- | :--- | :-: | :-: | :--- |\n${kisiRows}\n\n---PAGEBREAK---\n\n## B. Naskah Soal SAS Siap Cetak (${totalQuestionCount} Butir · ${naskahPages.length} Lembar A4)\n\n${soalBody}\n\n---PAGEBREAK---\n\n## C. Kunci Jawaban & Pembahasan Detail Menyeluruh (Halaman Terpisah · Skor Maks: ${totalMaxScore})\n| No | Bentuk Soal | Kunci Jawaban | Bobot | Pembahasan Langkah Demi Langkah |\n| :-: | :--- | :-: | :-: | :--- |\n${kunciRows}\n\n---PAGEBREAK---\n\n## D. Prompt Hasil Jadi Lembar Soal Bergambar A4 (${illustratedSheetPrompts.length} Lembar)\n\n${sheetPromptRows}${
+    return `# ${config.kopSoal.examHeaderTitle || config.assessmentType}\n\n- **Sekolah / Madrasah**: ${config.schoolName || '-'}\n- **Penyusun**: ${config.teacherName || '-'}\n- **Kurikulum**: ${activeCurriculum.descTitle}\n- **Jenjang / Kelas**: ${stageConfig.label} — ${config.gradeLabel}\n- **Mata Pelajaran**: ${config.subject}\n- **Topik / Materi**: ${config.topic}\n\n### Petunjuk Pengerjaan\n1. Berdoalah sebelum mulai mengerjakan soal.\n2. Tulislah identitas diri pada kolom yang tersedia.\n3. Periksa kelengkapan nomor urut soal (1–${totalQuestionCount}) sebelum mengerjakan.\n4. Dahulukan soal yang dianggap mudah dan periksa kembali sebelum dikumpulkan.\n\n## A. Kisi-Kisi Penyusunan Soal\n| No | Indikator Soal | Bentuk Soal | Level | Kesulitan | Stimulus Visual |\n| :-: | :--- | :--- | :-: | :-: | :--- |\n${kisiRows}\n\n---PAGEBREAK---\n\n## B. Naskah Soal SAS Siap Cetak (${totalQuestionCount} Butir · ${naskahPages.length} Lembar ${paperSpec.label})\n\n${soalBody}\n\n---PAGEBREAK---\n\n## C. Kunci Jawaban & Pembahasan Detail Menyeluruh (Halaman Terpisah · Skor Maks: ${totalMaxScore})\n| No | Bentuk Soal | Kunci Jawaban | Bobot | Pembahasan Langkah Demi Langkah |\n| :-: | :--- | :-: | :-: | :--- |\n${kunciRows}\n\n---PAGEBREAK---\n\n## D. Prompt Hasil Jadi Lembar Soal Bergambar ${paperSpec.label} (${illustratedSheetPrompts.length} Lembar)\n\n${sheetPromptRows}${
       promptGambarRows
         ? `\n\n---\n\n## E. Daftar Prompt Gambar Stimulus AI (Gaya: ${activeDesignStyle.label})\n\n${promptGambarRows}`
         : ''
@@ -1854,14 +1857,16 @@ Format jawaban WAJIB HANYA berupa JSON string array tanpa markdown.`;
   };
 
   const handleExportPdf = async (forceBundle = false) => {
+    const selectedPaper = config.paperSize || 'A4';
     if (forceBundle && bundlePrintRef.current) {
       setIsExporting(true);
       try {
         await exportToPdf(
           bundlePrintRef.current,
-          `Paket-Lengkap-Soal-Kunci-${config.subject}-${config.gradeLabel}`
+          `Paket-Lengkap-Soal-Kunci-${config.subject}-${config.gradeLabel}`,
+          selectedPaper
         );
-        flashNotice('PDF A4 (Soal + Kunci Jawaban) siap diunduh & dicetak!');
+        flashNotice(`PDF ${paperSpec.label} (Soal + Kunci Jawaban) siap diunduh & dicetak!`);
       } finally {
         setIsExporting(false);
       }
@@ -1877,9 +1882,10 @@ Format jawaban WAJIB HANYA berupa JSON string array tanpa markdown.`;
         try {
           await exportToPdf(
             printSheetRef.current,
-            `Workbook-A4-${config.subject}-${config.gradeLabel}`
+            `Naskah-Soal-${selectedPaper}-${config.subject}-${config.gradeLabel}`,
+            selectedPaper
           );
-          flashNotice('File PDF A4 siap cetak berhasil diunduh!');
+          flashNotice(`File PDF (${paperSpec.label}) siap cetak berhasil diunduh!`);
         } finally {
           setIsExporting(false);
         }
@@ -1889,28 +1895,33 @@ Format jawaban WAJIB HANYA berupa JSON string array tanpa markdown.`;
 
     setIsExporting(true);
     try {
-      await exportToPdf(target, `Workbook-A4-${config.subject}-${config.gradeLabel}`);
-      flashNotice('File PDF A4 siap cetak berhasil diunduh!');
+      await exportToPdf(
+        target,
+        `Naskah-Soal-${selectedPaper}-${config.subject}-${config.gradeLabel}`,
+        selectedPaper
+      );
+      flashNotice(`File PDF (${paperSpec.label}) siap cetak berhasil diunduh!`);
     } finally {
       setIsExporting(false);
     }
   };
 
   const handleExportWord = () => {
+    const selectedPaper = config.paperSize || 'A4';
     if (!generatedOutput) {
       exportStructuredExamToWordDoc(
-        `Wordbook-A4-${config.subject}-${config.gradeLabel}`,
+        `Wordbook-${selectedPaper}-${config.subject}-${config.gradeLabel}`,
         structuredExportPayload
       );
     } else {
       exportToWordDoc(
-        `Wordbook-A4-${config.subject}-${config.gradeLabel}`,
+        `Wordbook-${selectedPaper}-${config.subject}-${config.gradeLabel}`,
         generatedOutput,
         structuredExportPayload.metadata
       );
     }
     flashNotice(
-      `Dokumen Wordbook A4 (.doc · ${fontOption.shortName} 12pt · Naskah & Kunci Terpisah) siap diunduh!`
+      `Dokumen Word (${paperSpec.label} · ${fontOption.shortName} 12pt · Naskah & Kunci Terpisah) siap diunduh!`
     );
   };
 
@@ -1929,15 +1940,17 @@ Format jawaban WAJIB HANYA berupa JSON string array tanpa markdown.`;
   };
 
   const handleExportPrintHtml = (forceBundle = false) => {
+    const selectedPaper = config.paperSize || 'A4';
     const docTitle = `${config.kopSoal.examHeaderTitle || config.assessmentType} — ${config.subject} (${config.gradeLabel})`;
     if (forceBundle && bundlePrintRef.current) {
       exportToPrintHtml(
         bundlePrintRef.current,
         `Paket-Soal-Kunci-${config.subject}-${config.gradeLabel}`,
         `${docTitle} (Soal & Kunci Jawaban)`,
-        documentFont
+        documentFont,
+        selectedPaper
       );
-      flashNotice('File HTML Siap Cetak A4 (Soal + Kunci) diunduh! Buka di browser untuk langsung print.');
+      flashNotice(`File HTML Siap Cetak ${paperSpec.label} (Soal + Kunci) diunduh! Buka di browser untuk langsung print.`);
       return;
     }
 
@@ -1948,28 +1961,30 @@ Format jawaban WAJIB HANYA berupa JSON string array tanpa markdown.`;
         if (!printSheetRef.current) return;
         exportToPrintHtml(
           printSheetRef.current,
-          `Naskah-A4-${config.subject}-${config.gradeLabel}`,
+          `Naskah-${selectedPaper}-${config.subject}-${config.gradeLabel}`,
           docTitle,
-          documentFont
+          documentFont,
+          selectedPaper
         );
-        flashNotice('File HTML Siap Cetak A4 diunduh! Buka file lalu klik "Cetak Sekarang (A4)".');
+        flashNotice(`File HTML Siap Cetak (${paperSpec.label}) diunduh! Buka file lalu klik "Cetak Sekarang".`);
       }, 160);
       return;
     }
 
     exportToPrintHtml(
       target,
-      `Naskah-A4-${config.subject}-${config.gradeLabel}`,
+      `Naskah-${selectedPaper}-${config.subject}-${config.gradeLabel}`,
       docTitle,
-      documentFont
+      documentFont,
+      selectedPaper
     );
-    flashNotice('File HTML Siap Cetak A4 diunduh! Buka file lalu klik "Cetak Sekarang (A4)".');
+    flashNotice(`File HTML Siap Cetak (${paperSpec.label}) diunduh! Buka file lalu klik "Cetak Sekarang".`);
   };
 
   const handleExportImage = async () => {
     const target = activeExportElement();
     if (!target) {
-      flashNotice('Buka tab Naskah A4, Kisi-Kisi, atau Kunci Jawaban terlebih dahulu.');
+      flashNotice('Buka tab Naskah Soal, Kisi-Kisi, atau Kunci Jawaban terlebih dahulu.');
       return;
     }
     setIsExporting(true);
@@ -4208,15 +4223,15 @@ Format jawaban WAJIB HANYA berupa JSON string array tanpa markdown.`;
           </div>
         </div>
 
-        {/* PILIHAN MODE TATA LETAK & PROMPT HASIL JADI LEMBAR SOAL BERGAMBAR A4 (SEPERTI CONTOH FOTO) */}
-        <div className="p-3.5 rounded-2xl bg-gradient-to-br from-sky-50 via-indigo-50/60 to-amber-50/50 border border-sky-200 space-y-2.5">
+        {/* PILIHAN MODE TATA LETAK, UKURAN KERTAS (A4/LEGAL/FOLIO) & JUMLAH LEMBAR SOAL */}
+        <div className="p-3.5 rounded-2xl bg-gradient-to-br from-sky-50 via-indigo-50/60 to-amber-50/50 border border-sky-200 space-y-3">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1.5">
             <div className="text-xs font-extrabold text-slate-900 flex items-center gap-1.5">
               <LayoutGrid className="w-4 h-4 text-sky-600 shrink-0" />
-              <span>Pilihan Mode Lembar Soal &amp; Prompt Hasil Jadi Bergambar</span>
+              <span>Pilihan Mode Lembar Soal, Ukuran Kertas &amp; Jumlah Lembar</span>
             </div>
             <span className="px-2.5 py-0.5 rounded-full bg-white border border-sky-200 text-sky-800 text-[10.5px] font-black self-start sm:self-auto">
-              Otomatis {naskahPages.length} Lembar A4 ({totalQuestionCount} Soal)
+              {config.sheetCountMode === 'manual' ? 'Manual' : 'Otomatis'} {naskahPages.length} Lembar {paperSpec.label} ({totalQuestionCount} Soal)
             </span>
           </div>
 
@@ -4268,11 +4283,150 @@ Format jawaban WAJIB HANYA berupa JSON string array tanpa markdown.`;
             })}
           </div>
 
+          {/* Ukuran Kertas & Pengaturan Jumlah Lembar Soal (Otomatis vs Manual) */}
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 pt-1">
+            {/* Ukuran Kertas */}
+            <div className="p-3 rounded-xl bg-white/95 border border-sky-200 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11.5px] font-black text-slate-800">
+                  Ukuran Kertas Cetak
+                </span>
+                <span className="text-[10.5px] font-bold text-sky-700">
+                  {paperSpec.dimensionsLabel}
+                </span>
+              </div>
+              <div className="grid grid-cols-3 gap-1.5">
+                {(['A4', 'Legal', 'Folio'] as ExamPaperSize[]).map((sizeKey) => {
+                  const spec = EXAM_PAPER_SIZES[sizeKey];
+                  const active = (config.paperSize || 'A4') === sizeKey;
+                  return (
+                    <button
+                      key={sizeKey}
+                      type="button"
+                      onClick={() => setConfig((prev) => ({ ...prev, paperSize: sizeKey }))}
+                      className={`px-2.5 py-2 rounded-xl border text-center transition ${
+                        active
+                          ? 'bg-sky-700 text-white border-sky-700 shadow-xs'
+                          : 'bg-slate-50 hover:bg-sky-50 text-slate-800 border-slate-200'
+                      }`}
+                    >
+                      <div className="text-xs font-black leading-tight">{spec.label}</div>
+                      <div
+                        className={`text-[9.5px] font-semibold mt-0.5 ${
+                          active ? 'text-sky-100' : 'text-slate-500'
+                        }`}
+                      >
+                        {spec.dimensionsLabel}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Jumlah Lembar Soal (Otomatis / Pilih Manual) */}
+            <div className="p-3 rounded-xl bg-white/95 border border-sky-200 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11.5px] font-black text-slate-800">
+                  Jumlah Lembar Soal
+                </span>
+                <span className="text-[10.5px] font-bold text-emerald-700">
+                  Aktif: {naskahPages.length} Lembar
+                </span>
+              </div>
+
+              <div className="grid grid-cols-2 gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setConfig((prev) => ({ ...prev, sheetCountMode: 'auto' }))}
+                  className={`px-2.5 py-1.5 rounded-xl border text-xs font-extrabold transition ${
+                    (config.sheetCountMode || 'auto') === 'auto'
+                      ? 'bg-emerald-600 text-white border-emerald-600 shadow-xs'
+                      : 'bg-slate-50 hover:bg-slate-100 text-slate-700 border-slate-200'
+                  }`}
+                >
+                  Otomatis
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setConfig((prev) => ({
+                      ...prev,
+                      sheetCountMode: 'manual',
+                      manualSheetCount: Math.max(
+                        1,
+                        Math.min(Math.max(1, totalQuestionCount), prev.manualSheetCount || naskahPages.length || 1)
+                      ),
+                    }))
+                  }
+                  className={`px-2.5 py-1.5 rounded-xl border text-xs font-extrabold transition ${
+                    config.sheetCountMode === 'manual'
+                      ? 'bg-indigo-600 text-white border-indigo-600 shadow-xs'
+                      : 'bg-slate-50 hover:bg-slate-100 text-slate-700 border-slate-200'
+                  }`}
+                >
+                  Pilih Manual
+                </button>
+              </div>
+
+              {config.sheetCountMode === 'manual' ? (
+                <div className="flex items-center justify-between gap-2 pt-0.5">
+                  <span className="text-[11px] font-semibold text-slate-600">
+                    Target lembar (maks {Math.max(1, totalQuestionCount)}):
+                  </span>
+                  <div className="flex items-center gap-1 bg-slate-50 rounded-xl border border-slate-200 p-1 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setConfig((prev) => ({
+                          ...prev,
+                          manualSheetCount: Math.max(1, (prev.manualSheetCount || 1) - 1),
+                        }))
+                      }
+                      className="w-7 h-7 rounded-lg bg-white hover:bg-slate-100 border border-slate-200 flex items-center justify-center text-slate-700"
+                    >
+                      <Minus className="w-3 h-3" />
+                    </button>
+                    <input
+                      type="number"
+                      min={1}
+                      max={Math.max(1, Math.min(20, totalQuestionCount))}
+                      value={Math.min(Math.max(1, config.manualSheetCount || 1), Math.max(1, totalQuestionCount))}
+                      onChange={(e) => {
+                        const raw = parseInt(e.target.value, 10) || 1;
+                        const clamped = Math.max(1, Math.min(Math.max(1, totalQuestionCount), raw));
+                        setConfig((prev) => ({ ...prev, manualSheetCount: clamped }));
+                      }}
+                      className="w-11 text-center text-xs font-black text-slate-900 bg-transparent tabular-nums focus:outline-hidden"
+                    />
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setConfig((prev) => ({
+                          ...prev,
+                          manualSheetCount: Math.min(
+                            Math.max(1, Math.min(20, totalQuestionCount)),
+                            (prev.manualSheetCount || 1) + 1
+                          ),
+                        }))
+                      }
+                      className="w-7 h-7 rounded-lg bg-white hover:bg-slate-100 border border-slate-200 flex items-center justify-center text-slate-700"
+                    >
+                      <Plus className="w-3 h-3" />
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <p className="text-[10.5px] text-slate-600 leading-snug">
+                  Menyesuaikan panjang soal &amp; ukuran kertas {paperSpec.label} secara otomatis.
+                </p>
+              )}
+            </div>
+          </div>
+
           <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5 text-[11px] text-slate-700">
             <span>
-              {totalQuestionCount > 8
-                ? `Soal berjumlah ${totalQuestionCount} butir otomatis dipecah rapi menjadi ${naskahPages.length} Lembar A4 (pratinjau, PDF & cetak).`
-                : `Soal pas ditampilkan pada ${naskahPages.length} Lembar A4 siap cetak.`}
+              {totalQuestionCount} butir soal disusun menjadi <strong>{naskahPages.length} Lembar {paperSpec.label}</strong> (pratinjau, PDF, Word &amp; cetak).
             </span>
             <button
               type="button"
@@ -4473,7 +4627,7 @@ Format jawaban WAJIB HANYA berupa JSON string array tanpa markdown.`;
             {(
               [
                 { id: 'result', label: 'Hasil AI' },
-                { id: 'naskah', label: 'Naskah A4' },
+                { id: 'naskah', label: `Naskah (${paperSpec.label})` },
                 { id: 'kisi', label: 'Kisi-Kisi' },
                 { id: 'kunci', label: 'Kunci Jawaban' },
                 { id: 'prompt-gambar', label: 'Prompt Gambar' },
@@ -4508,7 +4662,7 @@ Format jawaban WAJIB HANYA berupa JSON string array tanpa markdown.`;
               className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-amber-50 hover:bg-amber-100 border border-amber-300 text-amber-950 text-xs font-bold transition"
             >
               <Eye className="w-3.5 h-3.5" />
-              <span>Pratinjau A4</span>
+              <span>Pratinjau ({paperSpec.label})</span>
             </button>
             <button
               type="button"
@@ -4517,7 +4671,7 @@ Format jawaban WAJIB HANYA berupa JSON string array tanpa markdown.`;
               className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-800 text-xs font-bold transition disabled:opacity-50"
             >
               <Download className="w-3.5 h-3.5" />
-              <span>PDF A4</span>
+              <span>PDF</span>
             </button>
             <button
               type="button"
@@ -4588,7 +4742,7 @@ Format jawaban WAJIB HANYA berupa JSON string array tanpa markdown.`;
                 <div className="print:hidden p-8 text-center flex flex-col items-center justify-center gap-3">
                   <Loader2 className="w-8 h-8 text-indigo-600 animate-spin" />
                   <p className="text-sm font-bold text-slate-800">
-                    Menyusun Dokumen Wordbook A4 {config.assessmentType} ({totalQuestionCount} Soal)...
+                    Menyusun Dokumen Wordbook {paperSpec.label} {config.assessmentType} ({totalQuestionCount} Soal)...
                   </p>
                 </div>
               )}
@@ -4619,7 +4773,7 @@ Format jawaban WAJIB HANYA berupa JSON string array tanpa markdown.`;
                         className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold"
                       >
                         <Download className="w-3.5 h-3.5" />
-                        <span>Unduh Wordbook A4 (.doc)</span>
+                        <span>Unduh Wordbook {paperSpec.label} (.doc)</span>
                       </button>
                       <button
                         type="button"
@@ -4628,7 +4782,7 @@ Format jawaban WAJIB HANYA berupa JSON string array tanpa markdown.`;
                         className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold disabled:opacity-50"
                       >
                         <Download className="w-3.5 h-3.5" />
-                        <span>Unduh PDF A4</span>
+                        <span>Unduh PDF</span>
                       </button>
                       <button
                         type="button"
@@ -4834,10 +4988,10 @@ Format jawaban WAJIB HANYA berupa JSON string array tanpa markdown.`;
                   <div className="print:hidden p-8 text-center border border-dashed border-slate-300 rounded-2xl space-y-3">
                     <Eye className="w-8 h-8 text-slate-400 mx-auto" />
                     <div className="text-sm font-extrabold text-slate-800">
-                      Siap Membuat Dokumen Wordbook A4 ({totalQuestionCount} Soal · {naskahPages.length} Lembar) + Gambar Gaya #{activeDesignStyle.index} + Kisi-Kisi + Kunci Jawaban Detail
+                      Siap Membuat Dokumen Wordbook {paperSpec.label} ({totalQuestionCount} Soal · {naskahPages.length} Lembar) + Gambar Gaya #{activeDesignStyle.index} + Kisi-Kisi + Kunci Jawaban Detail
                     </div>
                     <p className="text-xs text-slate-500 max-w-md mx-auto">
-                      Klik tombol <strong>Buat Soal Otomatis</strong> di atas untuk menyusun dokumen AI langsung, atau buka tab <strong>Naskah A4</strong> untuk melihat pratinjau {naskahPages.length} lembar siap cetak!
+                      Klik tombol <strong>Buat Soal Otomatis</strong> di atas untuk menyusun dokumen AI langsung, atau buka tab <strong>Naskah ({paperSpec.label})</strong> untuk melihat pratinjau {naskahPages.length} lembar siap cetak!
                     </p>
                     <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
                       <button
@@ -4846,7 +5000,7 @@ Format jawaban WAJIB HANYA berupa JSON string array tanpa markdown.`;
                         className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-xs font-bold"
                       >
                         <LayoutGrid className="w-3.5 h-3.5" />
-                        <span>Pratinjau {naskahPages.length} Lembar A4</span>
+                        <span>Pratinjau {naskahPages.length} Lembar {paperSpec.label}</span>
                       </button>
                       <button
                         type="button"
@@ -4854,7 +5008,7 @@ Format jawaban WAJIB HANYA berupa JSON string array tanpa markdown.`;
                         className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold"
                       >
                         <Download className="w-3.5 h-3.5" />
-                        <span>Unduh Wordbook A4 (.doc)</span>
+                        <span>Unduh Wordbook {paperSpec.label} (.doc)</span>
                       </button>
                     </div>
                   </div>
@@ -4863,14 +5017,14 @@ Format jawaban WAJIB HANYA berupa JSON string array tanpa markdown.`;
             </div>
           )}
 
-          {/* TAB 2: NASKAH A4 SIAP CETAK (OTOMATIS MULTI-LEMBAR & MODE BERGAMBAR SEPERTI FOTO) */}
+          {/* TAB 2: NASKAH SIAP CETAK (OTOMATIS MULTI-LEMBAR & MODE BERGAMBAR) */}
           {outputTab === 'naskah' && (
             <div className="space-y-4">
               {/* Bar Navigasi Lembar & Switch Mode */}
               <div className="print:hidden flex flex-wrap items-center justify-between gap-2 bg-sky-50 border border-sky-200 rounded-2xl p-3">
                 <div className="flex flex-wrap items-center gap-1.5">
                   <span className="text-xs font-black text-sky-950 mr-1">
-                    Total {naskahPages.length} Lembar A4 ({totalQuestionCount} Soal):
+                    Total {naskahPages.length} Lembar {paperSpec.label} ({totalQuestionCount} Soal):
                   </span>
                   {naskahPages.map((pg, idx) => (
                     <button
@@ -4913,7 +5067,7 @@ Format jawaban WAJIB HANYA berupa JSON string array tanpa markdown.`;
                     className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-100 hover:bg-amber-200 border border-amber-300 text-amber-950 text-[11px] font-bold"
                   >
                     <Eye className="w-3 h-3" />
-                    <span>Pratinjau Cetak A4</span>
+                    <span>Pratinjau Cetak</span>
                   </button>
                   <button
                     type="button"
@@ -4922,7 +5076,7 @@ Format jawaban WAJIB HANYA berupa JSON string array tanpa markdown.`;
                     className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-bold disabled:opacity-50"
                   >
                     <Download className="w-3 h-3" />
-                    <span>PDF A4</span>
+                    <span>PDF</span>
                   </button>
                   <button
                     type="button"
@@ -5206,7 +5360,7 @@ Format jawaban WAJIB HANYA berupa JSON string array tanpa markdown.`;
                           <div className="text-[12pt] font-bold uppercase border-b-2 border-slate-900 pb-0.5 flex items-center justify-between">
                             <span>A. KISI-KISI PENYUSUNAN SOAL ({totalQuestionCount} BUTIR)</span>
                             <span className="text-[10pt] font-normal">
-                              {fontOption.shortName} 12pt · A4
+                              {fontOption.shortName} 12pt · {paperSpec.label}
                             </span>
                           </div>
                           <div className="overflow-x-auto print:overflow-visible">
@@ -5712,11 +5866,11 @@ Format jawaban WAJIB HANYA berupa JSON string array tanpa markdown.`;
                     <div className="text-xs sm:text-sm font-black text-sky-950 flex items-center gap-1.5">
                       <LayoutGrid className="w-4 h-4 text-sky-600 shrink-0" />
                       <span>
-                        Prompt Hasil Jadi Lembar Soal Bergambar A4 (Gaya Foto · {illustratedSheetPrompts.length} Lembar)
+                        Prompt Hasil Jadi Lembar Soal Bergambar {paperSpec.label} (Gaya Foto · {illustratedSheetPrompts.length} Lembar)
                       </span>
                     </div>
                     <p className="text-[11px] text-sky-800 mt-0.5">
-                      Salin prompt per lembar ini ke AI Image/Design (Gemini Imagen, ChatGPT 4o, Canva AI) untuk membuat tampilan lembar soal jadi bergambar seperti contoh foto ({totalQuestionCount} soal dibagi menjadi {illustratedSheetPrompts.length} lembar A4).
+                      Salin prompt per lembar ini ke AI Image/Design (Gemini Imagen, ChatGPT 4o, Canva AI) untuk membuat tampilan lembar soal jadi bergambar seperti contoh foto ({totalQuestionCount} soal dibagi menjadi {illustratedSheetPrompts.length} lembar {paperSpec.label}).
                     </p>
                   </div>
                   <button
@@ -6247,7 +6401,7 @@ Format jawaban WAJIB HANYA berupa JSON string array tanpa markdown.`;
         }}
       />
 
-      {/* PRINT FALLBACK / FILE SIAP CETAK A4 MODAL (Saat window.print() diblokir iframe/WebView) */}
+      {/* PRINT FALLBACK / FILE SIAP CETAK MODAL (Saat window.print() diblokir iframe/WebView) */}
       {showPrintFallbackModal.visible && (
         <div className="print:hidden fixed inset-0 z-50 bg-slate-950/65 backdrop-blur-xs flex items-center justify-center p-4">
           <div className="bg-white rounded-3xl max-w-md w-full border border-slate-200 shadow-2xl overflow-hidden">
@@ -6257,11 +6411,11 @@ Format jawaban WAJIB HANYA berupa JSON string array tanpa markdown.`;
                   <Printer className="w-5 h-5" />
                 </div>
                 <div>
-                  <h3 className="text-sm font-black">Siap Cetak Naskah A4</h3>
+                  <h3 className="text-sm font-black">Siap Cetak Naskah ({paperSpec.label})</h3>
                   <p className="text-[11px] text-slate-300">
                     {showPrintFallbackModal.mode === 'bundle'
                       ? 'Paket Lengkap Soal + Kunci Jawaban'
-                      : 'Dokumen Lembar Soal / Kisi-Kisi / Kunci A4'}
+                      : `Dokumen Lembar Soal / Kisi-Kisi / Kunci (${paperSpec.label})`}
                   </p>
                 </div>
               </div>
@@ -6296,10 +6450,10 @@ Format jawaban WAJIB HANYA berupa JSON string array tanpa markdown.`;
                   <Download className="w-4 h-4" />
                   <span>
                     {isExporting
-                      ? 'Menyiapkan PDF A4...'
+                      ? 'Menyiapkan PDF...'
                       : showPrintFallbackModal.mode === 'bundle'
-                      ? 'Unduh PDF A4 Siap Cetak (Soal + Kunci)'
-                      : 'Unduh PDF A4 Siap Cetak (.pdf)'}
+                      ? 'Unduh PDF Siap Cetak (Soal + Kunci)'
+                      : 'Unduh PDF Siap Cetak (.pdf)'}
                   </span>
                 </button>
 
@@ -6326,7 +6480,7 @@ Format jawaban WAJIB HANYA berupa JSON string array tanpa markdown.`;
                   className="w-full py-2.5 px-4 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-extrabold flex items-center justify-center gap-2 transition"
                 >
                   <FileText className="w-4 h-4" />
-                  <span>Unduh Wordbook A4 (.doc)</span>
+                  <span>Unduh Wordbook {paperSpec.label} (.doc)</span>
                 </button>
 
                 <button
@@ -6349,7 +6503,7 @@ Format jawaban WAJIB HANYA berupa JSON string array tanpa markdown.`;
         </div>
       )}
 
-      {/* A4 PRINT PREVIEW MODAL (Verify A4 layout, selected document font 12pt, page breaks, & attached images before printing) */}
+      {/* PRINT PREVIEW MODAL (Verify paper layout, selected document font 12pt, page breaks, & attached images before printing) */}
       <ExamPrintPreviewModal
         isOpen={showPrintPreviewModal}
         onClose={() => setShowPrintPreviewModal(false)}
@@ -6370,9 +6524,10 @@ Format jawaban WAJIB HANYA berupa JSON string array tanpa markdown.`;
           try {
             await exportToPdf(
               targetEl,
-              `${scopeSuffix}-${config.subject}-${config.gradeLabel}`
+              `${scopeSuffix}-${config.paperSize || 'A4'}-${config.subject}-${config.gradeLabel}`,
+              config.paperSize || 'A4'
             );
-            flashNotice('PDF A4 siap cetak berhasil diunduh!');
+            flashNotice(`PDF (${paperSpec.label}) siap cetak berhasil diunduh!`);
           } finally {
             setIsExporting(false);
           }
@@ -6382,11 +6537,12 @@ Format jawaban WAJIB HANYA berupa JSON string array tanpa markdown.`;
           const docTitle = `${config.kopSoal.examHeaderTitle || config.assessmentType} — ${config.subject} (${config.gradeLabel})`;
           exportToPrintHtml(
             targetEl,
-            `${scopeSuffix}-${config.subject}-${config.gradeLabel}`,
+            `${scopeSuffix}-${config.paperSize || 'A4'}-${config.subject}-${config.gradeLabel}`,
             docTitle,
-            documentFont
+            documentFont,
+            config.paperSize || 'A4'
           );
-          flashNotice('File HTML Siap Cetak A4 berhasil diunduh!');
+          flashNotice(`File HTML Siap Cetak (${paperSpec.label}) berhasil diunduh!`);
         }}
         onCopyToWord={handleCopyFormattedWord}
         onUploadQuestionImage={handleUploadQuestionImage}

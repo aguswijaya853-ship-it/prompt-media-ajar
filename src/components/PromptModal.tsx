@@ -3291,7 +3291,7 @@ Ringkasan konsep esensial **${safeTopic}** pada mata pelajaran **${subject} (${g
                           <div className="text-xs font-extrabold text-purple-950 flex items-center gap-1.5">
                             <Sparkles className="w-4 h-4 text-purple-600 shrink-0" />
                             <span>
-                              Modul Ajar Pembelajaran Mendalam · Siap Salin MS Word &amp; PDF A4
+                              Modul Ajar Pembelajaran Mendalam · Siap Salin MS Word &amp; PDF
                             </span>
                           </div>
                           <p className="text-[11px] text-slate-600 mt-0.5 leading-relaxed">
@@ -3343,7 +3343,7 @@ Ringkasan konsep esensial **${safeTopic}** pada mata pelajaran **${subject} (${g
                                 className="inline-flex items-center gap-1 px-3 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-extrabold transition"
                               >
                                 <Download className="w-3.5 h-3.5" />
-                                <span>PDF A4</span>
+                                <span>PDF</span>
                               </button>
                             </>
                           )}
@@ -4540,7 +4540,7 @@ Ringkasan konsep esensial **${safeTopic}** pada mata pelajaran **${subject} (${g
                             type="button"
                             onClick={() =>
                               printModulAjarDocumentOnly(() => {
-                                showNotice('Cetak langsung diblokir browser. Gunakan Unduh PDF A4 atau Word (.doc).');
+                                showNotice('Cetak langsung diblokir browser. Gunakan Unduh PDF atau Word (.doc).');
                               })
                             }
                             className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-900 text-white text-xs font-bold transition active:scale-95"

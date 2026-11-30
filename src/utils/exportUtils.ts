@@ -1,6 +1,7 @@
 import html2canvas from 'html2canvas';
 import { jsPDF } from 'jspdf';
 import { DocumentFontFamily, getDocumentFontOption } from '../types';
+import { ExamPaperSize, getExamPaperSpec } from '../data/examGeneratorData';
 
 export interface ExportKopMetadata {
   enabled?: boolean;
@@ -24,6 +25,7 @@ export interface ExportMetadata {
   categoryTitle?: string;
   targetAI?: string;
   fontFamily?: DocumentFontFamily;
+  paperSize?: ExamPaperSize;
   skipStudentIdentity?: boolean;
   kopSoal?: ExportKopMetadata;
   customQuestionImages?: Record<number, string>;
@@ -255,16 +257,18 @@ function buildPetunjukWordHtml(
 function wrapWordHtmlDocument(
   title: string,
   bodyInnerHtml: string,
-  fontCss = "'Times New Roman', Times, Georgia, serif"
+  fontCss = "'Times New Roman', Times, Georgia, serif",
+  paperSize: ExamPaperSize = 'A4'
 ): string {
+  const paperSpec = getExamPaperSpec(paperSize);
   return `<html xmlns:o='urn:schemas-microsoft-com:office:office' xmlns:w='urn:schemas-microsoft-com:office:word' xmlns='http://www.w3.org/TR/REC-html40'>
 <head>
   <meta charset="utf-8">
   <title>${escapeHtml(title)}</title>
   <style>
     @page Section1 {
-      size: 595.3pt 841.9pt; /* A4 Portrait */
-      margin: 20mm 20mm 20mm 20mm; /* Margin standar SAS A4 (2 cm) */
+      size: ${paperSpec.widthPt}pt ${paperSpec.heightPt}pt; /* ${paperSpec.fullLabel} Portrait */
+      margin: 20mm 20mm 20mm 20mm; /* Margin standar SAS (2 cm) */
       mso-header-margin: 12mm;
       mso-footer-margin: 12mm;
       mso-paper-source: 0;
@@ -357,7 +361,12 @@ export function exportToWordDoc(
     ${footerSignature}
   `;
 
-  const wordDocumentHtml = wrapWordHtmlDocument(metadata.title, bodyHtml, fontCss);
+  const wordDocumentHtml = wrapWordHtmlDocument(
+    metadata.title,
+    bodyHtml,
+    fontCss,
+    metadata.paperSize || 'A4'
+  );
   const blob = new Blob(['\ufeff' + wordDocumentHtml], {
     type: 'application/msword;charset=utf-8',
   });
@@ -626,7 +635,12 @@ export function exportStructuredExamToWordDoc(
 ): void {
   const fontCss = getDocumentFontOption(payload.metadata.fontFamily).cssStack;
   const bodyHtml = buildStructuredExamWordBodyHtml(payload);
-  const wordDocumentHtml = wrapWordHtmlDocument(payload.metadata.title, bodyHtml, fontCss);
+  const wordDocumentHtml = wrapWordHtmlDocument(
+    payload.metadata.title,
+    bodyHtml,
+    fontCss,
+    payload.metadata.paperSize || 'A4'
+  );
   const blob = new Blob(['\ufeff' + wordDocumentHtml], {
     type: 'application/msword;charset=utf-8',
   });
@@ -1149,13 +1163,16 @@ export async function exportToImage(
  */
 export async function exportToPdf(
   element: HTMLElement,
-  filename: string
+  filename: string,
+  paperSize: ExamPaperSize = 'A4'
 ): Promise<void> {
+  const paperSpec = getExamPaperSpec(paperSize);
+  const stagingWidthPx = paperSpec.widthPx;
   const stagingHost = document.createElement('div');
   stagingHost.style.position = 'fixed';
   stagingHost.style.left = '-12000px';
   stagingHost.style.top = '0';
-  stagingHost.style.width = '794px';
+  stagingHost.style.width = `${stagingWidthPx}px`;
   stagingHost.style.background = '#ffffff';
   stagingHost.style.padding = '0';
   stagingHost.style.margin = '0';
@@ -1164,8 +1181,8 @@ export async function exportToPdf(
   const clonedRoot = element.cloneNode(true) as HTMLElement;
   clonedRoot.classList.remove('hidden', 'print:block');
   clonedRoot.style.display = 'block';
-  clonedRoot.style.width = '794px';
-  clonedRoot.style.maxWidth = '794px';
+  clonedRoot.style.width = `${stagingWidthPx}px`;
+  clonedRoot.style.maxWidth = `${stagingWidthPx}px`;
   clonedRoot.style.transform = 'none';
   clonedRoot.style.background = '#ffffff';
   clonedRoot.style.padding = '0';
@@ -1177,8 +1194,8 @@ export async function exportToPdf(
 
   const stagedPages = Array.from(clonedRoot.querySelectorAll('.a4-print-page')) as HTMLElement[];
   for (const p of stagedPages) {
-    p.style.width = '794px';
-    p.style.maxWidth = '794px';
+    p.style.width = `${stagingWidthPx}px`;
+    p.style.maxWidth = `${stagingWidthPx}px`;
     p.style.border = 'none';
     p.style.borderRadius = '0';
     p.style.boxShadow = 'none';
@@ -1207,11 +1224,11 @@ export async function exportToPdf(
     const pdf = new jsPDF({
       orientation: 'portrait',
       unit: 'mm',
-      format: 'a4',
+      format: [paperSpec.widthMm, paperSpec.heightMm],
     });
 
-    const pageWidth = 210;
-    const pageHeight = 297;
+    const pageWidth = paperSpec.widthMm;
+    const pageHeight = paperSpec.heightMm;
     const margin = 8;
     const contentWidth = pageWidth - margin * 2;
     const maxPageContentHeight = pageHeight - margin * 2;
@@ -1278,9 +1295,11 @@ export async function exportToPdf(
 export function exportToPrintHtml(
   element: HTMLElement,
   filename: string,
-  docTitle = 'Naskah Soal Siap Cetak A4',
-  fontFamily: DocumentFontFamily = 'times-new-roman'
+  docTitle = 'Naskah Soal Siap Cetak',
+  fontFamily: DocumentFontFamily = 'times-new-roman',
+  paperSize: ExamPaperSize = 'A4'
 ): void {
+  const paperSpec = getExamPaperSpec(paperSize);
   const fontOption = getDocumentFontOption(fontFamily);
   const fontCss = fontOption.cssStack;
   const rootVars = collectRootCssVariables();
@@ -1327,7 +1346,7 @@ export function exportToPrintHtml(
       color: #000000;
     }
     .standalone-print-bar {
-      max-width: 210mm;
+      max-width: ${paperSpec.widthMm}mm;
       margin: 0 auto 14px auto;
       background: #0f172a;
       color: #ffffff;
@@ -1351,7 +1370,7 @@ export function exportToPrintHtml(
       cursor: pointer;
     }
     .standalone-sheet-wrap {
-      max-width: 210mm;
+      max-width: ${paperSpec.widthMm}mm;
       margin: 0 auto;
     }
     .a4-print-page {
@@ -1365,7 +1384,7 @@ export function exportToPrintHtml(
       font-family: ${fontCss};
     }
     @media print {
-      @page { size: A4 portrait; margin: 20mm 20mm 20mm 20mm; }
+      @page { size: ${paperSpec.cssPageSize}; margin: 20mm 20mm 20mm 20mm; }
       body { background: #ffffff !important; padding: 0 !important; font-family: ${fontCss} !important; font-size: 12pt !important; line-height: 1.15 !important; }
       .standalone-print-bar { display: none !important; }
       .standalone-sheet-wrap { max-width: 100% !important; margin: 0 !important; }
@@ -1386,9 +1405,9 @@ export function exportToPrintHtml(
   <div class="standalone-print-bar">
     <div>
       <div style="font-weight:800;font-size:13px;">${safeTitle}</div>
-      <div style="font-size:11px;color:#cbd5e1;">Format SAS A4 Standar · ${fontOption.shortName} 12pt · Spasi 1,15 — Klik Cetak Sekarang atau Ctrl+P</div>
+      <div style="font-size:11px;color:#cbd5e1;">Format SAS ${paperSpec.fullLabel} · ${fontOption.shortName} 12pt · Spasi 1,15 — Klik Cetak Sekarang atau Ctrl+P</div>
     </div>
-    <button class="standalone-print-btn" onclick="window.print()">Cetak Sekarang (A4)</button>
+    <button class="standalone-print-btn" onclick="window.print()">Cetak Sekarang (${paperSpec.label})</button>
   </div>
   <div class="standalone-sheet-wrap">
     ${clone.outerHTML}
@@ -1411,14 +1430,33 @@ export function exportToPrintHtml(
  * 5. Triggers native browser print and reliably detects whether the host iframe/WebView
  * silently blocked window.print() (e.g., sandbox missing allow-modals), invoking fallback handler.
  */
-export function triggerNativePrintWithFallback(onPrintBlocked: () => void): void {
+export function triggerNativePrintWithFallback(
+  onPrintBlocked: () => void,
+  paperSize: ExamPaperSize = 'A4'
+): void {
+  const paperSpec = getExamPaperSpec(paperSize);
+  const dynamicPageStyleId = 'dynamic-exam-paper-page-style';
+  let pageStyleEl = document.getElementById(dynamicPageStyleId) as HTMLStyleElement | null;
+  if (!pageStyleEl) {
+    pageStyleEl = document.createElement('style');
+    pageStyleEl.id = dynamicPageStyleId;
+    document.head.appendChild(pageStyleEl);
+  }
+  pageStyleEl.textContent = `@media print { @page { size: ${paperSpec.cssPageSize}; margin: 20mm 20mm 20mm 20mm; } }`;
+
   let didOpenPrint = false;
 
   const markOpened = () => {
     didOpenPrint = true;
   };
 
+  const cleanupPageStyle = () => {
+    pageStyleEl?.remove();
+    window.removeEventListener('afterprint', cleanupPageStyle);
+  };
+
   window.addEventListener('beforeprint', markOpened, { once: true });
+  window.addEventListener('afterprint', cleanupPageStyle, { once: true });
 
   const mediaQuery =
     typeof window.matchMedia === 'function' ? window.matchMedia('print') : null;
@@ -1434,6 +1472,7 @@ export function triggerNativePrintWithFallback(onPrintBlocked: () => void): void
     window.print();
   } catch {
     window.removeEventListener('beforeprint', markOpened);
+    cleanupPageStyle();
     if (mediaQuery && typeof mediaQuery.removeEventListener === 'function') {
       mediaQuery.removeEventListener('change', mqListener);
     }
@@ -1447,6 +1486,7 @@ export function triggerNativePrintWithFallback(onPrintBlocked: () => void): void
       mediaQuery.removeEventListener('change', mqListener);
     }
     if (!didOpenPrint) {
+      cleanupPageStyle();
       onPrintBlocked();
     }
   }, 450);

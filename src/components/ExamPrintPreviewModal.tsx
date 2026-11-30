@@ -16,7 +16,7 @@ import {
   Eye,
   GraduationCap,
 } from 'lucide-react';
-import { ExamGeneratorConfig } from '../data/examGeneratorData';
+import { ExamGeneratorConfig, getExamPaperSpec } from '../data/examGeneratorData';
 import { DocumentFontFamily, getDocumentFontOption } from '../types';
 import {
   StructuredExamQuestionForExport,
@@ -91,6 +91,7 @@ export const ExamPrintPreviewModal: React.FC<ExamPrintPreviewModalProps> = ({
   const inlineImageInputRef = useRef<HTMLInputElement>(null);
 
   const fontOption = getDocumentFontOption(documentFont);
+  const paperSpec = getExamPaperSpec(config.paperSize);
 
   const sectionRomanMap = React.useMemo(() => {
     const map: Record<string, string> = {};
@@ -111,14 +112,14 @@ export const ExamPrintPreviewModal: React.FC<ExamPrintPreviewModalProps> = ({
     }
   }, [isOpen, initialScope]);
 
-  // Fit 794px A4 sheet cleanly inside narrow mobile viewports automatically
+  // Fit paper sheet cleanly inside narrow mobile viewports automatically
   useEffect(() => {
     if (!isOpen) return;
     const updateScale = () => {
       const vw = window.innerWidth;
-      if (vw < 840) {
+      if (vw < paperSpec.widthPx + 46) {
         const available = Math.max(280, vw - 40);
-        setZoomScale(Number(Math.min(1, available / 794).toFixed(2)));
+        setZoomScale(Number(Math.min(1, available / paperSpec.widthPx).toFixed(2)));
       } else {
         setZoomScale(1);
       }
@@ -126,7 +127,7 @@ export const ExamPrintPreviewModal: React.FC<ExamPrintPreviewModalProps> = ({
     updateScale();
     window.addEventListener('resize', updateScale);
     return () => window.removeEventListener('resize', updateScale);
-  }, [isOpen]);
+  }, [isOpen, paperSpec.widthPx]);
 
   // Smooth A4 skeleton loading transition when opening preview or switching scope/typography
   useEffect(() => {
@@ -183,7 +184,7 @@ export const ExamPrintPreviewModal: React.FC<ExamPrintPreviewModalProps> = ({
       setTimeout(() => {
         triggerNativePrintWithFallback(() => {
           setPrintBlockedAlert(true);
-        });
+        }, config.paperSize || 'A4');
       }, 150);
     });
   };
@@ -337,10 +338,10 @@ export const ExamPrintPreviewModal: React.FC<ExamPrintPreviewModalProps> = ({
               </div>
               <div className="min-w-0">
                 <h2 className="text-sm sm:text-base font-black text-slate-900 truncate">
-                  Pratinjau Cetak A4 SAS Standar Sekolah
+                  Pratinjau Cetak SAS Standar Sekolah ({paperSpec.label})
                 </h2>
                 <p className="text-[11px] text-slate-600 truncate">
-                  A4 (210×297 mm) · Margin 20 mm · {formalTypography ? `${fontOption.shortName} 12pt · Spasi 1,15` : 'Gaya Visual LKS'} · {totalPreviewPages} Lembar Siap Cetak
+                  {paperSpec.fullLabel} · Margin 20 mm · {formalTypography ? `${fontOption.shortName} 12pt · Spasi 1,15` : 'Gaya Visual LKS'} · {totalPreviewPages} Lembar Siap Cetak
                 </p>
               </div>
             </div>
@@ -449,7 +450,7 @@ export const ExamPrintPreviewModal: React.FC<ExamPrintPreviewModalProps> = ({
               className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 disabled:opacity-50 text-white text-xs font-bold transition"
             >
               <Download className="w-3.5 h-3.5" />
-              <span>{isExporting ? 'Menyusun PDF A4...' : 'Unduh PDF A4'}</span>
+              <span>{isExporting ? 'Menyusun PDF...' : 'Unduh PDF'}</span>
             </button>
 
             <button
@@ -504,14 +505,14 @@ export const ExamPrintPreviewModal: React.FC<ExamPrintPreviewModalProps> = ({
                 <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
                 <span>
                   Dialog cetak langsung diblokir oleh mode pratinjau/peramban. Klik{' '}
-                  <strong>Unduh PDF A4</strong> atau <strong>File Siap Cetak (.html)</strong> di atas untuk langsung mencetak dengan hasil A4 identik.
+                  <strong>Unduh PDF</strong> atau <strong>File Siap Cetak (.html)</strong> di atas untuk langsung mencetak dengan hasil {paperSpec.label} identik.
                 </span>
               </div>
             </div>
           )}
         </div>
 
-        {/* A4 PREVIEW PAPER VIEWPORT */}
+        {/* PREVIEW PAPER VIEWPORT */}
         <div
           ref={stageViewportRef}
           className="print-modal-body flex-1 overflow-auto p-3 sm:p-6 bg-slate-300/70"
@@ -519,7 +520,7 @@ export const ExamPrintPreviewModal: React.FC<ExamPrintPreviewModalProps> = ({
           <div
             className="mx-auto print:w-full"
             style={{
-              width: zoomScale < 1 ? `${Math.round(794 * zoomScale)}px` : '794px',
+              width: zoomScale < 1 ? `${Math.round(paperSpec.widthPx * zoomScale)}px` : `${paperSpec.widthPx}px`,
             }}
           >
             {isPreparingPreview && (
@@ -527,15 +528,15 @@ export const ExamPrintPreviewModal: React.FC<ExamPrintPreviewModalProps> = ({
                 data-html2canvas-ignore="true"
                 className="print:hidden origin-top-left bg-white border border-slate-300 shadow-lg p-[20mm] space-y-5 animate-pulse"
                 style={{
-                  width: '794px',
-                  minHeight: '1123px',
+                  width: `${paperSpec.widthPx}px`,
+                  minHeight: `${paperSpec.minHeightPx}px`,
                   transform: zoomScale !== 1 ? `scale(${zoomScale})` : undefined,
                 }}
               >
                 <div className="flex items-center justify-between gap-2 pb-2 border-b border-slate-200">
                   <span className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-slate-100 text-slate-700 text-xs font-bold">
                     <span className="w-2 h-2 rounded-full bg-emerald-500 animate-ping" />
-                    <span>Menyiapkan pratinjau naskah A4 ({fontOption.shortName} 12pt)...</span>
+                    <span>Menyiapkan pratinjau naskah {paperSpec.label} ({fontOption.shortName} 12pt)...</span>
                   </span>
                   <div className="h-4 w-24 rounded bg-slate-200" />
                 </div>
@@ -607,7 +608,7 @@ export const ExamPrintPreviewModal: React.FC<ExamPrintPreviewModalProps> = ({
               }`}
               style={
                 {
-                  width: '794px',
+                  width: `${paperSpec.widthPx}px`,
                   transform: zoomScale !== 1 ? `scale(${zoomScale})` : undefined,
                   ...(formalTypography ? { '--doc-font-family': fontOption.cssStack } : {}),
                 } as React.CSSProperties
@@ -951,7 +952,7 @@ export const ExamPrintPreviewModal: React.FC<ExamPrintPreviewModalProps> = ({
                 >
                   <div className="h-0.5 flex-1 bg-emerald-400" />
                   <span className="px-3 py-1 rounded-full bg-emerald-100 border border-emerald-300">
-                    Pemisah Halaman A4 — Kunci Jawaban Di Halaman Terpisah
+                    Pemisah Halaman {paperSpec.label} — Kunci Jawaban Di Halaman Terpisah
                   </span>
                   <div className="h-0.5 flex-1 bg-emerald-400" />
                 </div>

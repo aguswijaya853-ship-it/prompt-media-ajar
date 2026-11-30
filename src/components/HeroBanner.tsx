@@ -1,18 +1,16 @@
 import React from 'react';
-import { Layers, School, GraduationCap, Gift, Sparkles, Wand2, FilePlus2 } from 'lucide-react';
+import { Layers, School, GraduationCap, Gift, Sparkles, Wand2 } from 'lucide-react';
 import { AppTheme } from '../types';
 import { APP_THEMES } from '../data/themes';
 
 interface HeroBannerProps {
   currentTheme?: AppTheme;
   onQuickStart: () => void;
-  onOpenExamGenerator?: () => void;
 }
 
 export const HeroBanner: React.FC<HeroBannerProps> = ({
   currentTheme = 'forest-green',
   onQuickStart,
-  onOpenExamGenerator,
 }) => {
   const theme = APP_THEMES[currentTheme] || APP_THEMES['forest-green'];
 
@@ -81,15 +79,6 @@ export const HeroBanner: React.FC<HeroBannerProps> = ({
                 <Wand2 className="w-4 h-4 shrink-0" />
                 <span>Susun Prompt Sekarang</span>
               </button>
-              {onOpenExamGenerator && (
-                <button
-                  onClick={onOpenExamGenerator}
-                  className="inline-flex items-center gap-2 px-5 py-2.5 rounded-full bg-white hover:bg-emerald-50 text-slate-800 border-2 border-emerald-500/70 font-extrabold text-sm shadow-sm hover:shadow-md transition active:scale-95 whitespace-nowrap shrink-0"
-                >
-                  <FilePlus2 className="w-4 h-4 text-emerald-600 shrink-0" />
-                  <span>Menu Buat Soal (TKA &amp; Lengkap)</span>
-                </button>
-              )}
             </div>
           </div>
 
